@@ -400,7 +400,15 @@ test('boundary placement avoids false full errors when a coarse grid has no poin
     height: 40,
   };
   const placed = findFloorRowPlacement(
-    { id: 'r', name: 'PK1', width: 160, height: 80, count: 1, locationIds: [] },
+    {
+      id: 'r',
+      name: 'PK1',
+      category: 'ACCESSORY',
+      width: 160,
+      height: 80,
+      count: 1,
+      locationIds: [1],
+    },
     'a',
     { ...blankFloorPlan(), gridSize: 100, areas: [area] },
   );

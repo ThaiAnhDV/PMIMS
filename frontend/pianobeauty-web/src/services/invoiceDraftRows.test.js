@@ -7,6 +7,7 @@ import { mergeImportOcrPage } from './pdfImportReview.js';
 test('Invoice additions follow the last goods page and deletions retain source and OCR retry metadata', () => {
   const item = { usedInstrument: 'PIANO', serialNo: '001', quantity: 2, price: 100 };
   const draft = {
+    invoiceDate: '2026-10-03',
     items: [item, { ...item, serialNo: '002', quantity: 1 }],
     pdfReview: {
       nextId: 3,
