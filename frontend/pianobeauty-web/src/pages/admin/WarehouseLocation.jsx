@@ -266,7 +266,7 @@ function BoxTimeline({ box: c, renderReceipt }) {
           <div className="wl-ht-content">
             <div className="wl-ht-time"><strong>{event.title}:</strong> {event.date ? new Date(event.date).toLocaleString('vi-VN') : 'Chưa ghi nhận thời điểm'}</div>
             <div className="wl-ht-desc">{event.description}</div>
-            {event.taskId && <button type="button" className="wl-hic-action-btn" onClick={() => navigate(`/inventory-audit/assignment?taskId=${encodeURIComponent(event.taskId)}`)}>Xem báo cáo kiểm kê</button>}
+            {event.taskId && <Link className="wl-hic-action-btn" to={`/inventory-audit/assignment?taskId=${encodeURIComponent(event.taskId)}`}>Xem báo cáo kiểm kê</Link>}
           </div>
         </div>
       ))}

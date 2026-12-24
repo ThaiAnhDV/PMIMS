@@ -4,7 +4,8 @@ import instrumentSellingPriceService from '../../api/instrumentSellingPriceServi
 import { apiErrorMessage } from '../../api/apiError';
 import { money, conditionLabel } from '../../api/businessService';
 
-const MAX_SELLING_PRICE = 9999999999999999;
+// The API stores decimal(18,2). Keep the input as text to preserve every digit.
+const validSellingPrice = (value) => /^0*\d{1,16}(?:\.\d{1,2})?$/.test(value);
 
 export default function InstrumentSellingPriceDialog({ instrument, onSaved, onClose }) {
   const dialogRef = useRef(null);
@@ -47,16 +48,10 @@ export default function InstrumentSellingPriceDialog({ instrument, onSaved, onCl
     if (busy || !configuration) {
       return;
     }
-    const amount = Number(price);
-    if (
-      !useGroup &&
-      (!/^\d+(\.\d{1,2})?$/.test(price.trim()) ||
-        !Number.isFinite(amount) ||
-        amount < 0 ||
-        amount > MAX_SELLING_PRICE)
-    ) {
+    const amount = price.trim();
+    if (!useGroup && !validSellingPrice(amount)) {
       setError(
-        `Giá bán riêng phải từ 0 đến ${MAX_SELLING_PRICE.toLocaleString('vi-VN')} VNĐ và có tối đa 2 chữ số thập phân.`,
+        `Giá bán riêng phải từ 0 đến 9.999.999.999.999.999,99 VNĐ và có tối đa 2 chữ số thập phân.`,
       );
       return;
     }
@@ -143,27 +138,18 @@ export default function InstrumentSellingPriceDialog({ instrument, onSaved, onCl
                 Giá bán riêng (VNĐ)
                 <input
                   id={`${id}-price`}
-                  type="number"
-                  min="0"
-                  max={MAX_SELLING_PRICE}
-                  step="0.01"
+                  type="text"
+                  inputMode="decimal"
                   required
                   value={price}
                   disabled={busy}
                   aria-invalid={Boolean(error)}
                   aria-describedby={error ? `${id}-price-error` : undefined}
                   onChange={(event) => {
-                    const nextPrice = event.target.value;
+                    const nextPrice = event.target.value.replace(',', '.');
                     setPrice(nextPrice);
-                    const nextAmount = Number(nextPrice);
-                    if (
-                      nextPrice &&
-                      Number.isFinite(nextAmount) &&
-                      nextAmount > MAX_SELLING_PRICE
-                    ) {
-                      setError(
-                        `Giá bán riêng không được vượt quá ${MAX_SELLING_PRICE.toLocaleString('vi-VN')} VNĐ.`,
-                      );
+                    if (nextPrice && !validSellingPrice(nextPrice) && !nextPrice.endsWith('.')) {
+                      setError('Nhập tối đa 16 chữ số phần nguyên và 2 chữ số thập phân.');
                     } else if (error) {
                       setError('');
                     }
