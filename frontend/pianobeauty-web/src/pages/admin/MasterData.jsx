@@ -14,11 +14,9 @@ import Sidebar from '../../components/sidebar/Sidebar';
 import { Header } from '../../components/header/Header';
 import CatalogFilterInput from '../../components/common/CatalogFilterInput';
 import {
-  Database,
   Plus,
   Music,
   CheckCircle2,
-  TableProperties,
   Shapes,
   Building2,
   Ruler,
@@ -34,8 +32,6 @@ import {
   RotateCcw,
   Package,
   Layers,
-  ChevronRight,
-  ChevronLeft,
   Boxes,
   ArrowUpRight,
   Pause,
