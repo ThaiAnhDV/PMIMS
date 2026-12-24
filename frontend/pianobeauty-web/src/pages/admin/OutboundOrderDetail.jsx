@@ -8,7 +8,6 @@ import {
   ArrowLeft,
   CheckCircle2,
   ClipboardList,
-  ExternalLink,
   MapPin,
   PackageCheck,
   RefreshCw,
@@ -277,26 +276,6 @@ const groupAccessoryInspectionRows = (items, inspections) => {
       },
     };
   });
-};
-
-const sortAccessoriesByInstrument = (items, instruments) => {
-  const instrumentOrder = new Map(
-    (instruments || []).map((item, index) => [Number(item.instrumentId), index]),
-  );
-  return items
-    .map((item, index) => ({ item, index }))
-    .sort((left, right) => {
-      const leftInstrument = Number(
-        left.item.attachedInstrumentId || attachedInstrumentIdFromNotes(left.item.notes),
-      );
-      const rightInstrument = Number(
-        right.item.attachedInstrumentId || attachedInstrumentIdFromNotes(right.item.notes),
-      );
-      const leftOrder = instrumentOrder.get(leftInstrument) ?? Number.MAX_SAFE_INTEGER;
-      const rightOrder = instrumentOrder.get(rightInstrument) ?? Number.MAX_SAFE_INTEGER;
-      return leftOrder - rightOrder || left.index - right.index;
-    })
-    .map(({ item }) => item);
 };
 
 const isSubmittedInspectionStatus = (status) =>
@@ -1040,7 +1019,6 @@ export default function OutboundOrderDetail() {
   const damagedCount = Object.values(itemInspections).filter(
     (item) => item.status === 'damaged',
   ).length;
-  const passCount = Object.values(itemInspections).filter((item) => item.status === 'pass').length;
   const accessoryMissingCount = Object.values(accessoryInspections).filter(
     (item) => item.status === 'missing',
   ).length;
@@ -1080,7 +1058,6 @@ export default function OutboundOrderDetail() {
     const status = itemInspections[item.outboundOrderItemId]?.status || '';
     return !status || status.startsWith('repair_');
   }).length;
-  const canApprove = passCount > 0 && uninspectedCount === 0;
   const hasReplacementHistory = (detail?.allItems || detail?.items || []).some(
     (item) => item.replacedByItemId != null || item.replacementHistory?.length > 0,
   );
@@ -1799,58 +1776,6 @@ export default function OutboundOrderDetail() {
     updateOrderStatus('Inspected', reportNote);
   };
 
-  const handleApproveOutbound = async () => {
-    if (!canApprove) {
-      return setError('Cần kiểm tra đầy đủ và có ít nhất 1 sản phẩm Đủ mới được duyệt xuất hàng.');
-    }
-    const confirmed = await modal.confirm({
-      title: 'Duyệt xuất kho',
-      message: `Xác nhận duyệt đơn ${detail?.orderCode} và xuất ${passCount} sản phẩm Đủ?`,
-      confirmText: 'Duyệt xuất kho',
-      variant: 'primary',
-    });
-    if (!confirmed) {
-      return;
-    }
-    updateOrderStatus('Completed');
-  };
-
-  const handleApproveWithIssues = async () => {
-    if (!canApprove) {
-      return setError('Cần kiểm tra đầy đủ và có ít nhất 1 sản phẩm Đủ mới được duyệt xuất hàng.');
-    }
-    const confirmMsg =
-      `Quản lý xác nhận duyệt xuất hàng theo thực tế cho phiếu ${detail?.orderCode}?\n\n` +
-      `- ${missingCount} sản phẩm thiếu/mất: sẽ chuyển trạng thái sang "Bị mất" (Lost) và không tính là sản phẩm xuất kho.\n` +
-      `- ${damagedCount} sản phẩm hư hỏng: chuyển thành "Đàn cũ / Chờ sửa chữa", giữ lại trong kho và không xuất kho.\n` +
-      `- ${passCount} sản phẩm đạt: xuất kho bình thường.\n\n` +
-      `Bạn có chắc chắn muốn duyệt xuất hàng theo thực tế này?`;
-
-    const confirmed = await modal.confirm({
-      title: 'Duyệt xuất kho có sai lệch',
-      message: confirmMsg,
-      confirmText: 'Xác nhận duyệt',
-      variant: 'warning',
-    });
-    if (!confirmed) {
-      return;
-    }
-    updateOrderStatus('Completed');
-  };
-
-  const handleCancelOutbound = async () => {
-    const confirmed = await modal.confirm({
-      title: 'Hủy bỏ đơn xuất hàng',
-      message: `Bạn có chắc chắn muốn hủy bỏ đơn xuất hàng ${detail?.orderCode}? Toàn bộ nhạc cụ đang giữ (Reserved) sẽ được hoàn trả lại kho (Available).`,
-      confirmText: 'Hủy đơn xuất',
-      variant: 'danger',
-    });
-    if (!confirmed) {
-      return;
-    }
-    updateOrderStatus('Cancelled', '\n[QUYẾT ĐỊNH: ĐÃ HỦY BỎ ĐƠN XUẤT HÀNG]');
-  };
-
   const handleOpenSwapModal = async (item) => {
     setSwapTargetItem(item);
     setSelectedReplacementId(null);
@@ -1967,65 +1892,6 @@ export default function OutboundOrderDetail() {
     }
   };
 
-  const renderSubBranches = (historyList, depth = 1) => {
-    if (!historyList || historyList.length === 0) {
-      return null;
-    }
-    return historyList.map((child, cIdx) => (
-      <Fragment key={child.outboundOrderItemId || `sub-${depth}-${cIdx}`}>
-        <tr
-          className="outbound-branch-row"
-          role="row"
-        >
-          <td
-            role="cell"
-            className="outbound-branch-cell-indicator"
-            style={{ textAlign: 'right', color: '#7c3aed', fontWeight: 'bold' }}
-          >
-            <span style={{ display: 'inline-block', marginLeft: `${(depth - 1) * 16}px` }}>
-              └──
-            </span>
-          </td>
-          <td
-            role="cell"
-            colSpan={(hasReturnOrder ? 9 : 8) - (showPurchasePrice ? 0 : 1)}
-            className="outbound-branch-content-cell"
-          >
-            <div className="outbound-branch-banner">
-              <div className="outbound-branch-header">
-                <span className="outbound-branch-tag">
-                  Nhánh con {depth} (n{depth > 1 ? `+${depth - 1}` : ''}) · Đã đổi thay thế
-                </span>
-                <span className="outbound-branch-serial">
-                  Serial: <strong className="outbound-serial">
-                    {child.serialNumber || 'Chưa có serial'}
-                  </strong>
-                </span>
-                {renderCondition(child.condition, child.instrumentStatus)}
-                <span className="outbound-branch-loc">
-                  {getLocationName(child.fromLocationId, child.condition)}
-                </span>
-              </div>
-              <div className="outbound-branch-detail">
-                <span
-                  className={`outbound-branch-status-badge ${child.status === 'missing' ? 'missing' : 'damaged'}`}
-                >
-                  {child.status === 'missing' ? '❌ Bị mất / Còn thiếu' : '⚠ Hư hỏng / Trầy xước'}
-                </span>
-                <span className="outbound-branch-reason">
-                  <strong>Lý do sự cố:</strong> {child.notes || 'Đã ghi nhận sự cố khi kiểm hàng'}
-                </span>
-              </div>
-            </div>
-          </td>
-        </tr>
-        {child.replacementHistory &&
-          child.replacementHistory.length > 0 &&
-          renderSubBranches(child.replacementHistory, depth + 1)}
-      </Fragment>
-    ));
-  };
-
   const focusReplacementInstrument = (itemId) => {
     window.clearTimeout(replacementHighlightTimer.current);
     setHighlightedMissingId(null);
@@ -2060,9 +1926,6 @@ export default function OutboundOrderDetail() {
     const config = STATUS_MAP[status] || { label: status, class: 'default' };
     return <span className={`outbound-status ${config.class}`}>{config.label}</span>;
   };
-  const renderReturnStatus = (status) =>
-    status === 'NotReturned' ? '—' : formatStatus('Returned');
-
   const pickingStatusLabel = isWarehouseAccount ? 'Trạng thái nhặt hàng' : 'Trạng thái kiểm hàng';
   const inspectionColumn = isPickingMode ? pickingStatusLabel : 'Kết quả soạn hàng';
   const noteColumn = isPickingMode ? 'Ghi lý do / Ghi chú kiểm hàng' : 'Ghi chú / Sự cố';
