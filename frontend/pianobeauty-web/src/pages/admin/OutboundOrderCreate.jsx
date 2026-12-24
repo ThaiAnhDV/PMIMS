@@ -75,8 +75,6 @@ export default function OutboundOrderCreate() {
   );
   const [referenceDocument, setReferenceDocument] = useState(isEditMode ? editOrder.orderCode : '');
   const [staffId, setStaffId] = useState(isEditMode ? editOrder.assignedTo || '' : '');
-  const [technicianId, setTechnicianId] = useState('');
-  const [staffMembers, setStaffMembers] = useState([]);
   const [allUsers, setAllUsers] = useState([]);
   const [search, setSearch] = useState('');
   const [conditionFilter, setConditionFilter] = useState('ALL');
@@ -234,12 +232,6 @@ export default function OutboundOrderCreate() {
         setWarehouses(Array.isArray(warehouseData) ? warehouseData : warehouseData?.items || []);
         const usersList = userData.items || [];
         setAllUsers(usersList);
-        setStaffMembers(
-          usersList.filter(
-            (user) =>
-              user.isActive !== false && ['WAREHOUSE_STAFF', 'STAFF'].includes(user.roleCode),
-          ),
-        );
       } catch (cause) {
         setError(apiErrorMessage(cause, 'Không thể tải danh sách nhạc cụ có thể xuất.'));
       } finally {
