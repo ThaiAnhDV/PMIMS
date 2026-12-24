@@ -8,9 +8,7 @@ import {
   ChevronDown,
   CreditCard,
   FileText,
-  Filter,
   Eye,
-  Info,
   MapPin,
   Mail,
   Building,
@@ -21,7 +19,6 @@ import {
   Phone,
   Search,
   Send,
-  Sparkles,
   Store,
   Trash2,
   User,
@@ -303,7 +300,6 @@ export default function CreateOutboundOrderModal({
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
-  const [accessoryNotice, setAccessoryNotice] = useState('');
 
   // Map of instrumentId -> { instrument, salePrice, notes }
   const [selectedItems, setSelectedItems] = useState(new Map());
@@ -325,7 +321,6 @@ export default function CreateOutboundOrderModal({
     let active = true;
     setLoading(true);
     setError('');
-    setAccessoryNotice('');
     setSelectedPage(1);
     setSelectedItems(new Map());
     setSelectedAccessories(new Map());
@@ -539,7 +534,6 @@ export default function CreateOutboundOrderModal({
           }));
           const accessorySelections = new Map();
           const firstInstrumentId = instrumentSelections.keys().next().value || null;
-          let removedAccessoryCount = 0;
           activeHandoverItems
             .filter((item) => item.accessoryId)
             .forEach((item) => {
@@ -554,7 +548,6 @@ export default function CreateOutboundOrderModal({
               };
               const originalInstrumentId = attachedInstrumentIdFromNotes(item.notes);
               if (originalInstrumentId && !instrumentSelections.has(originalInstrumentId)) {
-                removedAccessoryCount += Number(item.quantity);
                 return;
               }
               const attachedInstrumentId = originalInstrumentId || firstInstrumentId;
@@ -571,11 +564,6 @@ export default function CreateOutboundOrderModal({
             });
           setAccessories(editableAccessories);
           setSelectedAccessories(accessorySelections);
-          if (removedAccessoryCount > 0) {
-            setAccessoryNotice(
-              `${removedAccessoryCount} phụ kiện đi kèm đàn không còn trong đơn sẽ được hoàn về kho khi lưu thay đổi.`,
-            );
-          }
         } else {
           setStockInstruments(deduped);
           setAccessories(allAccessories);
