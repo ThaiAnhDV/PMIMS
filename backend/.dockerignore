@@ -1,0 +1,36 @@
+**/bin/
+**/obj/
+**/TestResults/
+**/coverage/
+**/*.user
+**/*.suo
+**/*.cache
+**/*.log
+
+.git/
+.github/
+.vs/
+.vscode/
+.idea/
+.tmp/
+
+tests/
+SEP490_G99.API/
+API_TEST_RAW.md
+PianoBeauty.sln
+backend.slnx
+
+Dockerfile*
+README*
+*.md
+
+# Local configuration and secrets must be supplied through Railway variables.
+**/appsettings.Development.json
+**/appsettings.Local.json
+**/.env
+**/.env.*
+!**/.env.example
+
+# Keep locally uploaded documents out of the API image.
+PianoBeauty.API/App_Data/sales-contract-pdfs/
+PianoBeauty.API/App_Data/commercial-invoice-files/
