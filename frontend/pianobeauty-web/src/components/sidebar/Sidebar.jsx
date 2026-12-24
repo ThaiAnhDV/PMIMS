@@ -19,7 +19,6 @@ import {
   ChevronDown,
   Music,
   LogOut,
-  MapPin,
   ChevronsLeft,
   ChevronsRight,
   Wrench,
@@ -43,12 +42,6 @@ const ownerSupplierBatchChildren = [
   { label: 'Nhập lại hàng hoàn', path: '/customer-returns' },
 ];
 
-const warehouseStaffSupplierBatchChildren = [
-  {
-    label: 'Danh sách Phiếu nhập kho',
-    path: '/supplier-batch-management?tab=receiving',
-  },
-];
 
 const warehouseManagementChildren = [
   { label: 'Quản lý đàn', path: '/warehouse-management/instruments' },
@@ -532,7 +525,7 @@ function Sidebar() {
   const [uncompletedOutboundCount, setUncompletedOutboundCount] = useState(0);
   const [uncompletedHandoverCount, setUncompletedHandoverCount] = useState(0);
   const [uncompletedDispatchCount, setUncompletedDispatchCount] = useState(0);
-  const [uncompletedTaskCount, setUncompletedTaskCount] = useState(0);
+  const [uncompletedTaskCount] = useState(0);
   const [uncompletedOrderCount, setUncompletedOrderCount] = useState(0);
 
   useEffect(() => {

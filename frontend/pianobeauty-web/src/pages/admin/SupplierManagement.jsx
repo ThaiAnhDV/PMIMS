@@ -10,7 +10,6 @@ import {
   Clock3,
   Search,
   Plus,
-  RefreshCw,
   Pencil,
   Trash2,
   Eye,
@@ -18,12 +17,9 @@ import {
   Mail,
   Phone,
   MapPin,
-  Download,
   Calendar,
   Sparkles,
   RotateCcw,
-  SlidersHorizontal,
-  ChevronRight,
 } from 'lucide-react';
 import Sidebar from '../../components/sidebar/Sidebar';
 import { Header } from '../../components/header/Header.jsx';
@@ -490,43 +486,6 @@ export default function SupplierManagement() {
   };
 
   // Export to CSV
-  const handleExportCSV = async () => {
-    if (filteredSuppliers.length === 0) {
-      await modal.alert('Không có dữ liệu nhà cung cấp để xuất.', 'Thông báo', {
-        variant: 'warning',
-      });
-      return;
-    }
-    const headers = [
-      'STT',
-      'Mã NCC',
-      'Tên nhà cung cấp',
-      'Số điện thoại',
-      'Email',
-      'Địa chỉ',
-      'Trạng thái',
-      'Ngày tạo',
-    ];
-    const rows = filteredSuppliers.map((s, index) => [
-      index + 1,
-      `"${s.supplierCode || ''}"`,
-      `"${s.supplierName || ''}"`,
-      `"${s.phone || ''}"`,
-      `"${s.email || ''}"`,
-      `"${s.address ? s.address.replace(/"/g, '""') : ''}"`,
-      s.status === 'Active' ? 'Đang hợp tác' : 'Tạm ngừng hợp tác',
-      s.createdAt ? new Date(s.createdAt).toLocaleDateString('vi-VN') : '',
-    ]);
-
-    const csvContent = '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\r\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `Danh_Sach_Nha_Cung_Cap_${new Date().toISOString().slice(0, 10)}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
-  };
 
   if (role && !['BUSINESS_OWNER', 'OWNER'].includes(role)) {
     return null;

@@ -35,7 +35,6 @@ import {
   HelpCircle,
   ArrowLeft,
   ArrowRight,
-  Layers,
   Check,
   X,
   FileCheck,
@@ -46,17 +45,12 @@ import {
   Trash2,
   Building2,
   Ship,
-  DollarSign,
-  Package,
   PackageCheck,
   PlusCircle,
   Plus,
   GitCompare,
-  TrendingUp,
-  Edit2,
   Save,
   Clock,
-  CreditCard,
   Ban,
   Anchor,
   Truck,
@@ -905,29 +899,6 @@ export function InvoiceManagement({
   }, [initialContractForImport]);
 
   // Compute KPI statistics
-  const kpis = useMemo(() => {
-    const total = invoices.length;
-    let matchedCount = 0;
-    let discrepancyCount = 0;
-    let totalValueJpy = 0;
-
-    invoices.forEach((inv) => {
-      totalValueJpy += Number(inv.totalAmount || 0);
-      const contract = contracts.find(
-        (c) => c.contractNo === inv.contractNo || c.contractId === inv.contractId,
-      );
-      const rec = invoiceService.reconcile(inv, contract || { items: inv.items });
-      const isRecPure =
-        rec.summary.status === 'MATCHED' && (rec.summary.missingInfoCount || 0) === 0;
-      if (isRecPure) {
-        matchedCount++;
-      } else {
-        discrepancyCount++;
-      }
-    });
-
-    return { total, matchedCount, discrepancyCount, totalValueJpy };
-  }, [invoices, contracts]);
 
   // Filtered invoices
   const filteredInvoices = useMemo(() => {
@@ -963,14 +934,6 @@ export function InvoiceManagement({
   }, [invoices, contracts, searchQuery, statusFilter]);
 
   const totalPages = Math.ceil(filteredInvoices.length / listPageSize) || 1;
-  const invoicePageNumbers = Array.from({ length: totalPages }, (_, i) => i + 1).filter(
-    (page) =>
-      !isMobileView ||
-      totalPages <= 5 ||
-      page === 1 ||
-      page === totalPages ||
-      Math.abs(page - currentPage) <= 1,
-  );
   const paginatedInvoices = useMemo(() => {
     return filteredInvoices.slice((currentPage - 1) * listPageSize, currentPage * listPageSize);
   }, [filteredInvoices, currentPage, listPageSize]);
@@ -1193,34 +1156,8 @@ export function InvoiceManagement({
   };
 
   // Delete invoice
-  const handleDeleteInvoice = async (id, no) => {
-    const confirmed = await modal.confirm({
-      title: 'Xóa Invoice',
-      message: `Bạn có chắc chắn muốn xóa Invoice số "${no}"?`,
-      variant: 'danger',
-      confirmText: 'Xóa Invoice',
-    });
-    if (confirmed) {
-      invoiceService.remove(id);
-      loadData();
-      notify('success', `Đã xóa Invoice "${no}".`);
-    }
-  };
 
   // Reset default
-  const handleResetDefaults = async () => {
-    const confirmed = await modal.confirm({
-      title: 'Khôi phục dữ liệu mẫu',
-      message: 'Khôi phục danh sách Invoice mẫu từ EPCO INC.?',
-      variant: 'warning',
-      confirmText: 'Khôi phục',
-    });
-    if (confirmed) {
-      invoiceService.resetDefaults();
-      loadData();
-      notify('success', 'Đã khôi phục dữ liệu Invoice mẫu.');
-    }
-  };
 
   // Open Reconciliation Viewer
   const handleOpenReconcile = (invoice) => {

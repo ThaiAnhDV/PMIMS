@@ -19,7 +19,7 @@ import {
 import { warehouseFloorPlanService } from '../../api/warehouseFloorPlanService';
 import { warehouseLocationService } from '../../api/masterDataService';
 import { apiErrorMessage } from '../../api/apiError';
-import { FLOOR_CATEGORIES, isStorageFloorArea, isOpenFloorStorage, floorCategory, blankFloorPlan, floorId, snapFloor, mergeFloorRows, findFloorLocationBounds, findFloorRowPlacement, compatibleFloorRow, moveFloorRow, resizeFloorRow, resizeFloorArea, fitsFloorArea, validateFloorPlan, referenceFloorPlan } from '../../utils/warehouseFloorPlan';
+import { FLOOR_CATEGORIES, isStorageFloorArea, isOpenFloorStorage, floorCategory, blankFloorPlan, floorId, snapFloor, mergeFloorRows, findFloorLocationBounds, findFloorRowPlacement, compatibleFloorRow, moveFloorRow, resizeFloorRow, resizeFloorArea, validateFloorPlan, referenceFloorPlan } from '../../utils/warehouseFloorPlan';
 import { instrumentHoldLabel } from '../../utils/storageLocations';
 import {
   areaPoints,

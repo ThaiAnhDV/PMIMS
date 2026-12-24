@@ -21,10 +21,8 @@ import {
   ChevronDown,
   ChevronUp,
   Package,
-  CreditCard,
   Edit3,
   ExternalLink,
-  Check,
   Sparkles,
 } from 'lucide-react';
 import BusinessLayout from './BusinessLayout';
@@ -36,13 +34,11 @@ import {
   businessError,
   businessDate,
   conditionLabel,
-  inventoryStatusLabel,
   money,
 } from '../../api/businessService';
 import { warehouseLocationService } from '../../api/masterDataService';
 import {
   isEmptyInstrumentLocation,
-  isLiquidationStorageLocation,
   storageLocationLabel,
 } from '../../utils/storageLocations';
 import userService from '../../api/userService';
@@ -82,16 +78,8 @@ const deliveryFilterOptions = [
   { value: '', label: 'Tất cả' },
   ...Object.entries(deliveryLabels).map(([value, label]) => ({ value, label })),
 ];
-const outboundLabels = {
-  PendingDispatch: 'Chờ xuất',
-  Dispatched: 'Đã xuất',
-  Returning: 'Đang hoàn hàng',
-  Completed: 'Hoàn thành',
-  Failed: 'Thất bại',
-  Returned: 'Đã hoàn hàng',
-};
 
-function OrderCompletionCountdown({ deadline, blockedReason, completed }) {
+function OrderCompletionCountdown({ deadline, blockedReason }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -1294,7 +1282,6 @@ function LegacyReturnInspectionReportModal({
   onSubmit,
   order,
   locations = [],
-  directReturn,
 }) {
   const [isProductMatched, setIsProductMatched] = useState(true);
   const [isRepairable, setIsRepairable] = useState(true);
@@ -2008,7 +1995,6 @@ export function IssueOnSitePartsModal({
   onSubmit,
   spareParts = [],
   onSiteRepair,
-  order,
 }) {
   const [selectedParts, setSelectedParts] = useState([]);
   const [partToAdd, setPartToAdd] = useState('');
@@ -2171,11 +2157,6 @@ export function IssueOnSitePartsModal({
     setSelectedParts(updated);
   };
 
-  const handleSelectQuickPart = (part) => {
-    const id = String(part.sparePartId || part.id);
-    setPartToAdd(id);
-    setSearchQuery('');
-  };
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -3734,9 +3715,8 @@ function OwnerReviewRepairModal({
   onApproveUnrepairable,
   onSiteRepair,
   order,
-  locations,
 }) {
-  const [returnLocation, setReturnLocation] = useState('');
+  const [, setReturnLocation] = useState('');
   const [editedParts, setEditedParts] = useState([]);
 
   useEffect(() => {
@@ -3937,7 +3917,6 @@ function DispatchOrderCard({
   locations,
   technicianUsers,
   technicianLoad,
-  spareParts,
   userRole,
   currentUser,
   onUpdate,
@@ -4116,17 +4095,6 @@ function DispatchOrderCard({
 
   // Quyền hạn
   const canAssignRepair = ['SALE_STAFF', 'SALE'].includes(userRole);
-  const canReportRepair = [
-    'REPAIR_TECHNICIAN',
-    'TECHNICIAN',
-    'WAREHOUSE_STAFF',
-    'STAFF',
-    'BUSINESS_OWNER',
-    'OWNER',
-    'ADMIN',
-    'MANAGER',
-    'WAREHOUSE_MANAGER',
-  ].includes(userRole);
   const canReviewRepair = [
     'BUSINESS_OWNER',
     'OWNER',

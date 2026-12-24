@@ -278,7 +278,8 @@ export function importReviewIssue(draft, { ignoreConfirmation = false } = {}) {
 
 export function confirmImportChanges(draft) {
   if (!draft || importReviewIssue(draft, { ignoreConfirmation: true })) return draft;
-  const { importChangesPending, ...confirmed } = draft;
+  const confirmed = { ...draft };
+  delete confirmed.importChangesPending;
   if (!draft.pdfReview) return confirmed;
   const pagesWithItems = new Set(draft.pdfReview.rows.map((row) => row.page));
   const pagesToConfirm = new Set(pendingImportPages(draft).map((page) => page.number));
@@ -296,7 +297,8 @@ export function confirmImportChanges(draft) {
       ),
       rows: draft.pdfReview.rows.map((row) => {
         if (!row.pendingAddition) return row;
-        const { pendingAddition, ...confirmedRow } = row;
+        const confirmedRow = { ...row };
+        delete confirmedRow.pendingAddition;
         return confirmedRow;
       }),
     },
@@ -320,7 +322,8 @@ export function getImportRowNumbers(draft) {
 }
 
 export function withoutPdfReview(draft) {
-  const { pdfReview, importChangesPending, ...document } = draft;
+  const { pdfReview, ...document } = draft;
+  delete document.importChangesPending;
   if (pdfReview?.rows.some((row) => row.method === 'manual')) {
     const numbers = getImportRowNumbers(draft);
     document.items = document.items.map((item, index) =>

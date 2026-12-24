@@ -4,25 +4,19 @@ import React, { Fragment, useEffect, useMemo, useState } from 'react';
 import {
   PackageOpen,
   Search,
-  RefreshCw,
   Pencil,
   Trash2,
   Eye,
   X,
   AlertTriangle,
-  AlertCircle,
   Package,
-  TrendingDown,
   CheckCircle2,
   Tag,
   Filter,
   ChevronDown,
-  ChevronLeft,
   ChevronRight,
   Layers,
-  Boxes,
   ShoppingCart,
-  FileText,
   MapPin,
 } from 'lucide-react';
 import { Header } from '../../components/header/Header';
@@ -141,7 +135,7 @@ export default function SparePartManagement() {
   // Filters
   const [search, setSearch] = useState('');
   const [filterCategory, setFilterCategory] = useState('');
-  const [filterBelowThreshold, setFilterBelowThreshold] = useState(false);
+  const [filterBelowThreshold] = useState(false);
 
   // Pagination & tree expansion
   const [page, setPage] = useState(1);
@@ -480,15 +474,6 @@ export default function SparePartManagement() {
     return filteredItems.slice(start, start + PAGE_SIZE);
   }, [filteredItems, page, PAGE_SIZE]);
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const visiblePages = [
-    ...new Set(
-      totalPages <= 7
-        ? Array.from({ length: totalPages }, (_, index) => index + 1)
-        : [1, page - 2, page - 1, page, page + 1, page + 2, totalPages],
-    ),
-  ]
-    .filter((value) => value >= 1 && value <= totalPages)
-    .sort((a, b) => a - b);
   useEffect(() => {
     setPage((current) => Math.min(current, totalPages));
   }, [totalPages]);
@@ -500,34 +485,6 @@ export default function SparePartManagement() {
   }, [search, filterCategory]);
 
   // Derived metrics — tính theo nhóm linh kiện
-  const belowThresholdCount = useMemo(
-    () =>
-      groupedItems.filter(
-        (g) =>
-          (g.minStockThreshold ?? 0) > 0 && (g.stockQuantity ?? 0) < (g.minStockThreshold ?? 0),
-      ).length,
-    [groupedItems],
-  );
-  const outOfStockCount = useMemo(
-    () => groupedItems.filter((g) => (g.stockQuantity ?? 0) === 0).length,
-    [groupedItems],
-  );
-  const totalValue = useMemo(
-    () =>
-      items.reduce((sum, i) => {
-        if (Array.isArray(i.priceBranches) && i.priceBranches.length > 0) {
-          return (
-            sum +
-            i.priceBranches.reduce(
-              (bSum, b) => bSum + (Number(b.unitCost) || 0) * (Number(b.totalQuantity) || 0),
-              0,
-            )
-          );
-        }
-        return sum + (Number(i.unitPrice) || 0) * (Number(i.stockQuantity) || 0);
-      }, 0),
-    [items],
-  );
 
   const handleAddToNote = (groupItem) => {
     setNoteItems((prev) => {

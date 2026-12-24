@@ -9,23 +9,20 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
-  ChevronUp,
   Edit2,
   Eye,
-  Filter,
   MapPin,
   Package,
   PlusCircle,
   RotateCcw,
   Save,
   Search,
-  Send,
   ShieldCheck,
   Trash2,
   X,
 } from 'lucide-react';
 import Sidebar from '../../components/sidebar/Sidebar';
-import { Header } from '../../components/header/Header';
+import '../../components/header/Header';
 import { receivingService, discrepancyService } from '../../api/supplyService';
 import { getCurrentUser } from '../../api/authService';
 import {
@@ -330,10 +327,6 @@ export default function ReceivingRecordDetail() {
   });
   const [showDiscrepancy, setShowDiscrepancy] = useState(false);
   const [discrepancyNotes, setDiscrepancyNotes] = useState('');
-  const [productQuery, setProductQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
-  const [typeFilter, setTypeFilter] = useState('');
-  const [sourceFilter, setSourceFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
@@ -347,7 +340,7 @@ export default function ReceivingRecordDetail() {
   const [addQty, setAddQty] = useState(1);
   const [addBoxCount, setAddBoxCount] = useState(1);
   const [addUnitsPerBox, setAddUnitsPerBox] = useState(1);
-  const [addBoxCode, setAddBoxCode] = useState('');
+  const [, setAddBoxCode] = useState('');
   const DRAFT_PAGE_SIZE = 10;
   const [containerDraft, setContainerDraft] = useState({
     containerName: '',
@@ -367,11 +360,6 @@ export default function ReceivingRecordDetail() {
     );
   }, [warehouseLocations]);
 
-  const savedContainers = useMemo(() => {
-    return [
-      ...new Set((detail?.quantityEntries || []).map((e) => e.containerName).filter(Boolean)),
-    ];
-  }, [detail]);
 
   const toggleSort = (key) =>
     setSortDirections((prev) => ({
@@ -1130,9 +1118,6 @@ export default function ReceivingRecordDetail() {
     ['Draft', 'Inspecting'].includes(detail?.status);
   // Ở "Chờ xếp kho" chỉ cho phép sửa vị trí (không thêm/xoá container, không đổi số lượng).
   const canEditLocations = !isWarehouseStaff && isPendingPlacement;
-  const allMatched =
-    Boolean(detail?.quantityComparisons?.length) &&
-    detail.quantityComparisons.every((item) => item.status === 'Matched');
 
   // F-5: Helper phân biệt đàn/lk với fallback batchItems (cho data cũ)
   const isSparePartItemFn = useMemo(() => {
@@ -1245,9 +1230,6 @@ export default function ReceivingRecordDetail() {
     );
   }, [detail]);
 
-  const hasPackagingDiscrepancy = useMemo(() => {
-    return (containerDraft.items || []).some((it) => Boolean(it.isPackagingDiscrepancy));
-  }, [containerDraft.items]);
 
   const selectedPoItem = useMemo(() => {
     if (!containerProductId) {
@@ -1307,14 +1289,6 @@ export default function ReceivingRecordDetail() {
   // - Đã có sản phẩm thực nhận trong container
   const canConfirm = !hasShortage && Boolean((detail?.quantityEntries || []).length > 0);
 
-  const knownNames = useMemo(
-    () => [
-      ...new Set(
-        (detail?.quantityComparisons || []).map((item) => item.instrumentName).filter(Boolean),
-      ),
-    ],
-    [detail],
-  );
 
   const comparisonKey = (item) => {
     if (!item) {
@@ -1368,8 +1342,6 @@ export default function ReceivingRecordDetail() {
     return map;
   }, [detail]);
 
-  const draftContainsOnlySpareParts =
-    containerDraft.items.length > 0 && containerDraft.items.every(isSparePartItemFn);
   const draftInstrumentItems = containerDraft.items.filter((item) => !isSparePartItemFn(item));
   const draftSparePartItems = containerDraft.items.filter(isSparePartItemFn);
 
@@ -1465,9 +1437,7 @@ export default function ReceivingRecordDetail() {
     );
   }, [filteredContainerGroups, containerPage]);
 
-  const hasActiveProductFilter = false;
 
-  const clearProductFilters = () => {};
 
   const openCreateContainer = () => {
     setContainerDraft({
@@ -4140,7 +4110,6 @@ export default function ReceivingRecordDetail() {
                                       const isChecking = item.serialNumber?.trim()
                                         ? checkingSerials[item.serialNumber.trim()]
                                         : false;
-                                      const isEmptySerial = !item.serialNumber?.trim();
                                       const hasSerialConflict =
                                         isDupInDraft || isDupInDetail || Boolean(dbErr);
                                       const isUsed = isUsedItem(item);

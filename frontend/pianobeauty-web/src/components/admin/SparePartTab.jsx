@@ -2,12 +2,9 @@ import Pagination, { PaginationSummary } from '../common/Pagination';
 import { useEffect, useMemo, useState } from 'react';
 import {
   Search,
-  Plus,
   RefreshCw,
   AlertTriangle,
-  AlertCircle,
   Tag,
-  Package,
   TrendingDown,
   Boxes,
 } from 'lucide-react';

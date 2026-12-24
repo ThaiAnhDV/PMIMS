@@ -6,7 +6,6 @@ import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {
   EPCO_SALES_CONTRACT_ITEMS,
-  EPCO_SALES_CONTRACT_INITIAL,
 } from './salesContractSampleData.js';
 import axiosClient from '../api/axiosClient.js';
 import { parseSalesContractPdfRow as parseInvoicePdfRow } from './salesContractPdfText.js';
@@ -1675,7 +1674,6 @@ export const invoiceService = {
         : fileName
           ? fileName.replace(/\.[^/.]+$/, '')
           : `INV-${Date.now()}`;
-      const matchFile = null;
     }
 
     const items = [];

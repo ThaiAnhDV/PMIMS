@@ -1101,7 +1101,6 @@ export const salesContractService = {
     let sellerAddress = '';
     let buyerName = '';
     let buyerAddress = '';
-    let buyerTaxCode = '';
     let portOfLoading = '';
     let portOfDischarge = '';
     let shipmentDate = '';

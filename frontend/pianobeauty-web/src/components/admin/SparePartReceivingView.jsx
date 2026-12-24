@@ -6,11 +6,9 @@ import {
   AlertTriangle,
   TrendingUp,
   Boxes,
-  Truck,
   MapPin,
   Trash2,
   Layers,
-  Plus,
 } from 'lucide-react';
 import { receivingService } from '../../api/supplyService';
 import { warehouseLocationService } from '../../api/masterDataService';
@@ -251,7 +249,6 @@ export default function SparePartReceivingView({ receivingId, detail, onComplete
     }
   };
 
-  const formatCurrency = (v) => `${new Intl.NumberFormat('vi-VN').format(Number(v) || 0)} đ`;
 
   if (sparePartItems.length === 0) {
     return (

@@ -3,7 +3,6 @@ import {
   Boxes,
   PackageCheck,
   PackageSearch,
-  RefreshCw,
   Search,
   Warehouse,
   Wrench,

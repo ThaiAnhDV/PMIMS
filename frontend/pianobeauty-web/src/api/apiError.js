@@ -14,8 +14,8 @@ export function apiErrorMessage(error, fallback = 'Không thể tải dữ liệ
     }
   }
   if (data?.errors && typeof data.errors === 'object') {
-    const messages = Object.entries(data.errors)
-      .flatMap(([field, msgs]) => (Array.isArray(msgs) ? msgs : [msgs]))
+    const messages = Object.values(data.errors)
+      .flatMap((msgs) => (Array.isArray(msgs) ? msgs : [msgs]))
       .filter(Boolean);
     if (messages.length > 0) {
       return messages.join('. ');

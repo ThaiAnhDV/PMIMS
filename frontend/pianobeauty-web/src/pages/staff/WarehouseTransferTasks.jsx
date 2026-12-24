@@ -7,12 +7,9 @@ import {
   PackageCheck,
   MapPin,
   X,
-  AlertCircle,
   Music,
-  User,
   ArrowRight,
   ArrowLeft,
-  Filter,
   Check,
   Eye,
 } from 'lucide-react';
@@ -191,7 +188,6 @@ export default function WarehouseTransferTasks() {
   const currentUser = getCurrentUser();
   const role = (currentUser?.role || currentUser?.roleCode || '').trim().toUpperCase();
   const isWarehouseStaff = ['WAREHOUSE_STAFF', 'STAFF'].includes(role);
-  const isOwner = ['BUSINESS_OWNER', 'OWNER', 'ADMIN'].includes(role);
   const canArrange = canManageArrangement(role);
 
   const [tasks, setTasks] = useState(() => warehouseTransferService.getAll());

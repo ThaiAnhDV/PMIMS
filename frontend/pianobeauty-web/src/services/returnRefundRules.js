@@ -1,4 +1,4 @@
-export function getReturnRefundState(order, directReturn, onSiteRepair) {
+export function getReturnRefundState(order, directReturn) {
   let confirmation = directReturn || {};
   if (order.refundConfirmation) {
     try {

@@ -4,12 +4,8 @@ import UnifiedLoading from '../../components/common/UnifiedLoading';
 import {
   X,
   Wrench,
-  CheckCircle2,
-  Clock,
   User,
   Package,
-  Calendar,
-  AlertCircle,
   ExternalLink,
   FileText,
 } from 'lucide-react';

@@ -20,7 +20,6 @@ import { notificationService } from '../../services/notificationService';
 export default function OutboundOrderDetailModal({
   outboundOrderSummary,
   onClose,
-  onCreateOutbound,
   onCancel,
   isSaleStaff,
   currentUserId,

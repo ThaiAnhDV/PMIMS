@@ -7,7 +7,9 @@ const FIRST_ROW = 14;
 const numberOrNull = (value) =>
   value == null || value === '' || !Number.isFinite(Number(value)) ? null : Number(value);
 
-export function buildDispatchReceiptWorkbook(order, outbound, catalog = [], delivery = {}) {
+export function buildDispatchReceiptWorkbook(order, outbound, ...options) {
+  // Keep the delivery argument in its existing fourth position.
+  const [, delivery = {}] = options;
   const instruments = (order.items || []).map((item) => ({
     name: [
       'Đàn Piano',

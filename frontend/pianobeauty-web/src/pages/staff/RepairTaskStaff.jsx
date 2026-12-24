@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams, Link, useNavigate } from 'react-router-dom';
+import { useSearchParams, useNavigate } from 'react-router-dom';
 import RepairMaterialLedger from '../../components/repairs/RepairMaterialLedger';
 import RepairMaterialPickList from '../../components/repairs/RepairMaterialPickList';
 import { technicianWarrantyRequests, WarrantyTechnicianTasks } from '../../components/repairs/WarrantyWorkflow';
@@ -21,11 +21,8 @@ import {
   User,
   Calendar,
   Layers,
-  ArrowRight,
   Truck,
-  Phone,
   MapPin,
-  ExternalLink,
   RotateCcw,
   ClipboardCheck,
   ChevronDown,
@@ -35,7 +32,7 @@ import { Header } from '../../components/header/Header.jsx';
 import MobileSelect from '../../components/common/MobileSelect';
 import UnifiedLoading from '../../components/common/UnifiedLoading';
 import repairService from '../../api/repairService';
-import outboundOrderService from '../../api/outboundOrderService';
+import '../../api/outboundOrderService';
 import instrumentService from '../../api/instrumentService';
 import sparePartService from '../../api/sparePartService';
 import sparePartPurchaseService from '../../api/sparePartPurchaseService';
@@ -68,7 +65,6 @@ import {
   businessPost,
   businessPut,
   businessError,
-  conditionLabel,
 } from '../../api/businessService';
 import {
   IssueOnSitePartsModal,
@@ -212,7 +208,7 @@ export default function RepairTaskStaff() {
   const [showInspectionReportModal, setShowInspectionReportModal] = useState(false);
   const [storageMapTarget, setStorageMapTarget] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [, setError] = useState('');
   const [search, setSearch] = useState('');
   const [taskPage, setTaskPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState(isReturnTab ? 'RETURN_INSPECTION' : 'ALL');
@@ -3532,9 +3528,6 @@ export default function RepairTaskStaff() {
                             </thead>
                             <tbody>
                               {selectedOnSiteTask.items?.map((item, idx) => {
-                                const condition = isReported && selectedOnSiteTask.items?.length === 1 && repair.repairResult
-                                  ? repair.repairResult : item.currentCondition || item.condition;
-                                const tone = condition === 'Unrepairable' ? 'unrepairable' : condition === 'Repaired' ? 'repaired' : 'neutral';
                                 return (
                                 <tr key={item.outboundOrderItemId || idx} style={{ borderBottom: '1px solid #f1f5f9' }}>
                                   <td data-label="STT" style={{ padding: '8px 12px' }}><strong>{idx + 1}</strong></td>
