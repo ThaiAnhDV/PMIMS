@@ -37,27 +37,14 @@ public sealed class MySqlContainerFixture : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        // Probe Docker directly BEFORE handing the container to Testcontainers.
-        // Testcontainers 4.x happily returns from StartAsync() even when no
-        // Docker daemon is reachable, leaving the container in a half-baked
-        // state and producing confusing "connection refused" errors later.
-        if (!await IsDockerReachableAsync())
-        {
-            Console.Error.WriteLine(
-                "[MySqlContainerFixture] Docker daemon unreachable, integration tests will skip.");
-            IsDockerAvailable = false;
-            return;
-        }
-
-        _container = new MySqlBuilder()
-            .WithImage(MySqlImage)
-            .WithDatabase(DatabaseName)
-            .WithUsername("root")
-            .WithPassword(RootPassword)
-            .Build();
-
         try
         {
+            _container = new MySqlBuilder()
+                .WithImage(MySqlImage)
+                .WithDatabase(DatabaseName)
+                .WithUsername("root")
+                .WithPassword(RootPassword)
+                .Build();
             await _container.StartAsync();
             IsDockerAvailable = true;
             ConnectionString = _container.GetConnectionString();
@@ -68,39 +55,6 @@ public sealed class MySqlContainerFixture : IAsyncLifetime
             Console.Error.WriteLine(
                 $"[MySqlContainerFixture] Container failed to start, tests will skip. Reason: {ex.GetType().Name}: {ex.Message}");
             IsDockerAvailable = false;
-        }
-    }
-
-    private static async Task<bool> IsDockerReachableAsync()
-    {
-        try
-        {
-            // Testcontainers exposes a static "IsDockerEnabled" probe via
-            // TestcontainersConfig; we use a more portable HTTP check here
-            // against the engine API on the default named pipe / port.
-            // On Windows + WSL2/Docker Desktop, pinging the API returns 200.
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
-            // Linux/WSL: Docker listens on 2375/2376. Try a couple of endpoints.
-            foreach (var url in new[] { "http://localhost:2375/_ping", "http://localhost:2376/_ping" })
-            {
-                try
-                {
-                    var resp = await http.GetAsync(url);
-                    if (resp.IsSuccessStatusCode)
-                    {
-                        return true;
-                    }
-                }
-                catch
-                {
-                    // try next endpoint
-                }
-            }
-            return false;
-        }
-        catch
-        {
-            return false;
         }
     }
 

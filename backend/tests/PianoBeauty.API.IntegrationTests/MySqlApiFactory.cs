@@ -97,14 +97,17 @@ public class MySqlApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
                 $"Reason: {ex.GetType().Name}: {ex.Message}");
         }
 
-        if (IsDockerAvailable && UseCurrentSchema)
+        if (IsDockerAvailable)
         {
             // Program's startup checks reference the application tables.
             // Prepare the isolated database before WebApplicationFactory starts it.
             var options = new DbContextOptionsBuilder<PianoBeautyDbContext>()
                 .UseMySql(ConnectionString, ServerVersion.AutoDetect(ConnectionString)).Options;
             await using var db = new PianoBeautyDbContext(options);
-            await db.Database.EnsureCreatedAsync();
+            if (UseCurrentSchema)
+                await db.Database.EnsureCreatedAsync();
+            else
+                await db.Database.MigrateAsync();
         }
     }
 
@@ -165,31 +168,32 @@ public class MySqlApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         // collection, so each block below is guarded by its own existence check
         // instead of one global "already seeded" flag. A global flag would make
         // the seed depend on the order in which the test classes run.
-        if (!await context.Permissions.AnyAsync())
+        var inventoryRead = new Permission
         {
-            var inventoryRead = new Permission
-            {
-                PermissionCode = PermissionCodes.InventoryRead,
-                PermissionName = "Read inventory",
-                Description = "View receiving records and instruments"
-            };
-            var inventoryWrite = new Permission
-            {
-                PermissionCode = PermissionCodes.InventoryWrite,
-                PermissionName = "Write inventory",
-                Description = "Create receiving records and materialise instruments"
-            };
-            // Granted to the manager only — WAREHOUSE_STAFF must be refused by the
-            // approve/reject endpoints (UC-66, UC-67).
-            var inventoryAdjustApprove = new Permission
-            {
-                PermissionCode = PermissionCodes.InventoryAdjustApprove,
-                PermissionName = "Approve stock adjustments",
-                Description = "Approve or reject one-off stock adjustments"
-            };
-            context.Permissions.AddRange(inventoryRead, inventoryWrite, inventoryAdjustApprove);
-            await context.SaveChangesAsync();
+            PermissionCode = PermissionCodes.InventoryRead,
+            PermissionName = "Read inventory",
+            Description = "View receiving records and instruments"
+        };
+        var inventoryWrite = new Permission
+        {
+            PermissionCode = PermissionCodes.InventoryWrite,
+            PermissionName = "Write inventory",
+            Description = "Create receiving records and materialise instruments"
+        };
+        // Granted to the manager only — WAREHOUSE_STAFF must be refused by the
+        // approve/reject endpoints (UC-66, UC-67).
+        var inventoryAdjustApprove = new Permission
+        {
+            PermissionCode = PermissionCodes.InventoryAdjustApprove,
+            PermissionName = "Approve stock adjustments",
+            Description = "Approve or reject one-off stock adjustments"
+        };
+        foreach (var permission in new[] { inventoryRead, inventoryWrite, inventoryAdjustApprove })
+        {
+            if (!await context.Permissions.AnyAsync(p => p.PermissionCode == permission.PermissionCode))
+                context.Permissions.Add(permission);
         }
+        await context.SaveChangesAsync();
 
         var inventoryReadPermission = await context.Permissions
             .SingleAsync(p => p.PermissionCode == PermissionCodes.InventoryRead);
