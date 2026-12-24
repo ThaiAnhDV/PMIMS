@@ -16,9 +16,9 @@ public sealed class DropSelectedDatabaseTablesOnly : Migration
         // physical database tables requested by the owner are removed.
         migrationBuilder.Sql("SET FOREIGN_KEY_CHECKS = 0;");
 
-        migrationBuilder.Sql("ALTER TABLE `ReceivingRecords` DROP FOREIGN KEY `FK_ReceivingRecords_Batches_BatchId`;");
-        migrationBuilder.Sql("ALTER TABLE `ReceivingQuantityEntries` DROP FOREIGN KEY `FK_ReceivingQuantityEntries_BatchItems_BatchItemId`;");
-        migrationBuilder.Sql("ALTER TABLE `SparePartNotes` DROP FOREIGN KEY `FK_SparePartNotes_PurchaseProposals_ConvertedToProposalId`;");
+        DropForeignKeyIfPresent(migrationBuilder, "ReceivingRecords", "FK_ReceivingRecords_Batches_BatchId");
+        DropForeignKeyIfPresent(migrationBuilder, "ReceivingQuantityEntries", "FK_ReceivingQuantityEntries_BatchItems_BatchItemId");
+        DropForeignKeyIfPresent(migrationBuilder, "SparePartNotes", "FK_SparePartNotes_PurchaseProposals_ConvertedToProposalId");
 
         migrationBuilder.Sql("DROP TABLE IF EXISTS `StockAdjustments`;");
         migrationBuilder.Sql("DROP TABLE IF EXISTS `StocktakeLines`;");
@@ -37,6 +37,23 @@ public sealed class DropSelectedDatabaseTablesOnly : Migration
 
         migrationBuilder.Sql("SET FOREIGN_KEY_CHECKS = 1;");
     }
+
+
+    private static void DropForeignKeyIfPresent(
+        MigrationBuilder migrationBuilder, string table, string constraint)
+        => migrationBuilder.Sql($"""
+            SET @migration_sql = IF(
+                EXISTS(SELECT 1 FROM information_schema.TABLE_CONSTRAINTS
+                    WHERE CONSTRAINT_SCHEMA = DATABASE()
+                      AND TABLE_NAME = '{table}'
+                      AND CONSTRAINT_NAME = '{constraint}'
+                      AND CONSTRAINT_TYPE = 'FOREIGN KEY'),
+                'ALTER TABLE `{table}` DROP FOREIGN KEY `{constraint}`',
+                'SELECT 1');
+            PREPARE migration_stmt FROM @migration_sql;
+            EXECUTE migration_stmt;
+            DEALLOCATE PREPARE migration_stmt;
+            """);
 
     protected override void Down(MigrationBuilder migrationBuilder)
     {

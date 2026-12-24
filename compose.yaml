@@ -1,0 +1,63 @@
+name: pmims
+services:
+  db:
+    image: mysql:8.0
+    environment:
+      MYSQL_DATABASE: pmims
+      MYSQL_USER: pmims
+      MYSQL_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?Set DB_ROOT_PASSWORD in .env}
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysql -u pmims pmims -e 'SELECT 1'"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+  api:
+    build: ./backend
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__DefaultConnection: "Server=db;Port=3306;Database=pmims;User=pmims;Password=${DB_PASSWORD};SslMode=None;AllowPublicKeyRetrieval=True"
+      Jwt__Secret: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      Realtime__ServerUrl: http://realtime:5001
+      Realtime__AutoStart: "false"
+      Realtime__PublishKey: ${PUBLISH_KEY:?Set PUBLISH_KEY in .env}
+      Smtp__FrontendBaseUrl: http://localhost:8080
+    ports:
+      - "127.0.0.1:5080:8080"
+    volumes:
+      - uploaded-files:/app/App_Data
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+  realtime:
+    build: ./backend/PianoBeauty.Realtime
+    environment:
+      PORT: "5001"
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_ISSUER: PianoBeauty
+      JWT_AUDIENCE: PianoBeauty.API
+      SOCKET_IO_PUBLISH_KEY: ${PUBLISH_KEY}
+      SOCKET_IO_ALLOWED_ORIGINS: http://localhost:8080
+    ports:
+      - "127.0.0.1:5001:5001"
+    restart: unless-stopped
+  web:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_BASE_URL: http://localhost:5080
+        VITE_SOCKET_IO_URL: http://localhost:5001
+        VITE_SOCKET_IO_PATH: /socket.io
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      - api
+      - realtime
+    restart: unless-stopped
+volumes:
+  mysql-data:
+  uploaded-files:

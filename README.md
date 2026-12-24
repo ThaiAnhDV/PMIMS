@@ -13,3 +13,13 @@ Configure the API through environment variables including `ConnectionStrings__De
 Branch from `develop` for feature work. Merge completed features back into `develop`. Prepare releases on `release/*`, merge them into `main`, tag the release and merge the release back into `develop`. Start urgent fixes from `main` and integrate them into both branches.
 
 The initial history groups an existing implementation into component imports.
+
+## Local Docker
+
+Create a root `.env` from `.env.example` and set its values before the first run.
+
+Run `docker compose up -d --build` from the repository root. The [web application](http://localhost:8080), [API](http://localhost:5080/health), and [notifications service](http://localhost:5001/health) run on their local Docker ports.
+
+MySQL and uploaded files use named Docker volumes. A fresh database starts empty. The API applies migrations at startup. SMTP credentials can be configured separately for email delivery.
+
+Use `docker compose stop` to stop the application and `docker compose up -d` to start it again.
