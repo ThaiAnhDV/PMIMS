@@ -154,6 +154,11 @@ public sealed class UpdateOutboundOrderCommandHandler : IRequestHandler<UpdateOu
         string oldStatus,
         CancellationToken cancellationToken)
     {
+        if (oldStatus == "PendingDispatch" && plan.NewStatus == "Cancelled")
+        {
+            return Result<OutboundOrderSummaryDto>.Failure("Đơn đã duyệt xuất; không thể hủy luồng kho", 409);
+        }
+
         if (plan.NewStatus == "Cancelled" && string.IsNullOrWhiteSpace(System.Text.RegularExpressions.Regex.Replace(
             request.Dto.Notes ?? string.Empty,
                 @"^Lý do hủy đơn:\s*",

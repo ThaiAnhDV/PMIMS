@@ -8,6 +8,13 @@ export default defineConfig({
   build: {
     rollupOptions: {
       output: {
+        // Keep large document libraries out of shared UI and route chunks.
+        manualChunks(id) {
+          const path = id.replaceAll('\\', '/');
+          if (path.includes('/node_modules/xlsx/')) return 'vendor-xlsx';
+          if (path.includes('/node_modules/jspdf/')) return 'vendor-jspdf';
+          if (path.includes('/node_modules/html2canvas/')) return 'vendor-html2canvas';
+        },
         // pdfjs-dist ships its worker as .mjs. Some production proxies serve
         // that extension with a non-JavaScript MIME type, so publish module
         // assets as .js while preserving their ES module contents.

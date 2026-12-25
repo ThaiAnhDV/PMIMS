@@ -343,9 +343,11 @@ export const inventoryAuditService = {
     const affectedIds = new Set(
       [...damagedList, ...lostList].map((item) => Number(item.instrumentId)),
     );
-    const instrumentResult = await instrumentService
-      .getAll({ page: 1, pageSize: 500 })
-      .catch(() => ({ items: [] }));
+    const instrumentResult = affectedIds.size
+      ? await instrumentService
+          .getAll({ page: 1, pageSize: 500 })
+          .catch(() => ({ items: [] }))
+      : { items: [] };
     const instrumentsById = new Map(
       (instrumentResult?.items || instrumentResult || [])
         .filter((instrument) => affectedIds.has(Number(instrument.instrumentId)))

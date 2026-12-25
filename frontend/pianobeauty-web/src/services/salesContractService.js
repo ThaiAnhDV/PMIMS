@@ -1,9 +1,8 @@
 import { stripContainerTotal } from './containerDescription.js';
 import { readImportPdf } from './pdfImportReview.js';
 import { getImportItemTotals } from './importItemDraft.js';
-import * as XLSX from 'xlsx';
-import * as pdfjsLib from 'pdfjs-dist';
-import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import * as XLSX from 'xlsx/xlsx.mjs';
+import { loadPdfRuntime } from './pdfRuntime.js';
 import { EPCO_SALES_CONTRACT_INITIAL } from './salesContractSampleData.js';
 import axiosClient from '../api/axiosClient.js';
 import { detectItemCategory } from './contractItemCategory.js';
@@ -13,10 +12,6 @@ import {
   isActiveInvoice,
   clearContractInvoiceLink,
 } from './invoiceLifecycle.js';
-
-if (typeof window !== 'undefined' && pdfjsLib && pdfjsLib.GlobalWorkerOptions) {
-  pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorker;
-}
 
 const STORAGE_KEY = 'pb_sales_contracts';
 const ORIGINAL_PDF_DB = 'pianobeauty-original-documents';
@@ -634,6 +629,7 @@ export const salesContractService = {
 
   // Parse PDF file (.pdf)
   async parsePdf(file, onProgress, session) {
+    const pdfjsLib = await loadPdfRuntime();
     return readImportPdf(
       pdfjsLib,
       file,
@@ -1101,7 +1097,6 @@ export const salesContractService = {
     let sellerAddress = '';
     let buyerName = '';
     let buyerAddress = '';
-    let buyerTaxCode = '';
     let portOfLoading = '';
     let portOfDischarge = '';
     let shipmentDate = '';

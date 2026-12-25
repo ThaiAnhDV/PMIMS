@@ -113,6 +113,24 @@ public sealed class StockAdjustmentReviewCommandTests
             It.Is<Instrument>(x => x.Status == "Lost" && x.LocationId == null), It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Theory]
+    [InlineData("Sold")]
+    [InlineData("Dispatching")]
+    [InlineData("Scrapped")]
+    [InlineData("Lost")]
+    public async Task Approve_InstrumentChangedAfterFiling_ReturnsConflict(string status)
+    {
+        _adjustments.Setup(a => a.GetByIdWithDetailsAsync(AdjustmentId, default)).ReturnsAsync(BuildAdjustment("Lost"));
+        var instrument = BuildInstrument();
+        instrument.Status = status;
+        _instruments.Setup(i => i.GetByIdAsync(InstrumentId)).ReturnsAsync(instrument);
+        var result = await new ApproveStockAdjustmentCommandHandler(_uow.Object, _currentUser.Object).Handle(new(AdjustmentId));
+        result.StatusCode.Should().Be(409);
+        instrument.Status.Should().Be(status);
+        _transactions.Verify(t => t.AddAsync(It.IsAny<InventoryTransaction>(), default), Times.Never);
+        _adjustments.Verify(a => a.UpdateAsync(It.IsAny<StockAdjustment>(), default), Times.Never);
+    }
+
     [Fact]
     public async Task Approve_Damaged_MakesInstrumentUsedAndAwaitingRepair()
     {

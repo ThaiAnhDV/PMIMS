@@ -1,968 +1,2279 @@
-# API Contracts — PMIMS
+# Hợp đồng API hiện hành
 
-> Canonical sources: `README.md` §9-§10 (architecture), `doc_raw/Report-3_Software Requirement Specification.md` §4.2 (UCs), `doc_raw/Report-4_Software Design Specification.md` (architecture / package intent), `doc_raw/Diagrams.json` (architecture / package diagrams).
->
-> PMIMS does not ship a formal OpenAPI document in the project materials. The contracts below are a **recommended REST contract** derived from the use cases, entity model and business rules. They are intended as the starting point for backend implementation; route shapes, response codes and pagination conventions must be confirmed before implementation freezes the API.
+Đối chiếu code tại `d7c948a` và OpenAPI của API local cùng bản code. Danh mục gồm **279 operation trên 188 path**. Mọi method/path đã được kiểm tra với attribute HTTP trong controller.
 
-## 1. Conventions
+## Quy ước
 
-| Aspect | Convention |
-|---|---|
-| Base URL | `/api/v1` |
-| Transport | HTTPS / REST JSON |
-| Authentication | JWT bearer token in `Authorization: Bearer <token>` header. |
-| Content-Type | `application/json; charset=utf-8` (request and response). |
-| ID format | Integer IDs in path (e.g. `/instruments/{id}`); UUIDs for entity codes are not used in the SRS. |
-| Pagination | `?page=1&pageSize=20` query params; response includes `total`, `page`, `pageSize`. |
-| Sorting | `?sort=<field>,<asc|desc>` (e.g. `?sort=createdAt,desc`). |
-| Filtering | Domain-specific query params (e.g. `?status=Active`). |
-| Timestamps | ISO 8601 UTC, e.g. `2026-09-26T10:30:00Z`. |
-| Error envelope | `{ "error": { "code": "STRING", "message": "STRING", "details": { ... } } }`. |
-| HTTP codes | `200` OK · `201` Created · `204` No Content · `400` Validation · `401` Unauthenticated · `403` Forbidden · `404` Not Found · `409` Conflict / business rule · `422` Unprocessable · `500` Server error. |
-| Standard error codes | See Report-3 §V.2 system messages (`MSG01`…`MSG20`). |
-| Idempotency | `POST` operations that create state-changing resources accept an `Idempotency-Key` header. |
-| Audit | Every write endpoint emits an `ActivityLog` entry (handled by middleware, not by the endpoint). |
+- API nghiệp vụ dùng `/api/v1`. Docker local phục vụ HTTP tại `http://localhost:5080`; TLS và URL public phụ thuộc triển khai.
+- Xác thực bằng `Authorization: Bearer <token>`. Điều kiện role và permission được kết hợp từ controller, action và handler.
+- ID có thể là số, chuỗi hoặc GUID. Pagination, sorting, filter và dạng response phụ thuộc endpoint. JSON dùng camelCase; DateTime trả UTC.
+- Upload dùng multipart/form-data, download trả file và có endpoint hỗ trợ range. File gốc được upload bằng API riêng sau khi lưu chứng từ.
+- API hiện có nhiều dạng lỗi gồm `{ "message": "..." }`, `{ "error": { "code": "...", "message": "..." } }` và ProblemDetails khi model không hợp lệ. Exception middleware trả `statusCode`, `message`, `detailed`, `traceId`; business conflict, concurrency và duplicate key được ánh xạ 409.
+- Mã trả về có thể gồm 200, 201, 204, 400, 401, 403, 404, 409, 410, 422, 429, 500 theo action. Annotation OpenAPI chưa mô tả hết các nhánh lỗi trong handler.
+- Chống lặp được triển khai riêng theo transaction, trạng thái, tham chiếu chứng từ hoặc request key nghiệp vụ. Không có cơ chế Idempotency-Key và audit middleware toàn cục như tài liệu thiết kế cũ.
 
-## 2. Authentication & identity
+[Controller](../backend/PianoBeauty.API/Controllers) · [Handler](../backend/PianoBeauty.Application/Features) · [Middleware lỗi](../backend/PianoBeauty.API/Middleware/GlobalExceptionMiddleware.cs) · [OpenAPI local](http://localhost:5080/swagger/v1/swagger.json). Swagger được bật trong Development.
 
-### 2.1 `POST /api/v1/auth/login`
+## Đăng nhập và hồ sơ
 
-Authenticates a user and returns JWT access + refresh tokens.
-
-| Request | Type | Notes |
-|---|---|---|
-| `email` | string | required |
-| `password` | string | required, plaintext over TLS |
+`POST /api/v1/auth/login` nhận `email`, `password`. Response thành công có hình dạng sau.
 
 ```json
-{
-  "email": "user@example.com",
-  "password": "string"
-}
+{"accessToken":"...","expiresIn":18000,"tokenType":"Bearer","user":{"id":1,"username":"user","email":"user@example.com","fullName":"Tên người dùng","role":"SALE_STAFF","permissions":["inventory.read"]}}
 ```
 
-Response `200`:
+`expiresIn` phụ thuộc cấu hình và tính theo giây. Hồ sơ dùng GET/PUT `/api/v1/auth/me`; đổi mật khẩu dùng POST `/api/v1/auth/change-password`. Controller còn cung cấp forgot-password và reset-password. Logout frontend xóa phiên. API hiện chưa khai báo auth/logout hoặc auth/refresh. [Quy tắc tài khoản](user-roles.md)
 
-```json
-{
-  "accessToken": "eyJhbGciOi...",
-  "refreshToken": "eyJhbGciOi...",
-  "expiresIn": 900,
-  "tokenType": "Bearer",
-  "user": {
-    "id": 1,
-    "username": "anhdvthe",
-    "fullName": "Đặng Văn Thái Anh",
-    "email": "anhdvthe186053@fpt.edu.vn",
-    "roles": ["WAREHOUSE_STAFF"]
-  }
-}
-```
+## Nhập Invoice và tương thích dữ liệu cũ
 
-Errors: `400` validation (`MSG10`), `401` invalid credentials (`MSG09`), `403` inactive account (`MSG12`), `429` account locked (`MSG13`).
+<a id="invoice-receiving-workflow"></a>
 
-### 2.2 `POST /api/v1/auth/logout`
+`POST /api/v1/receiving/records/finalize-invoice` chốt hàng thực nhận với `full`, `deduct`, `compensation`. `POST /api/v1/receiving/records/finalize-invoice/{recordId}/recover-deduction` khôi phục ca đã khấu trừ và chưa ghi tồn. Cả hai cần inventory.read và inventory.write; nhập linh kiện còn kiểm tra quyền master data. [Đặc tả khôi phục](inbound-invoice-deduction-recovery.md)
 
-Terminates the current session. Idempotent. Response `204`.
+Các API nguồn lô Batch/PO và đổi giá theo phiên bản còn giữ route nhưng handler trả 410. Phương thức `[NonAction]` như ConfirmRefundItems không xuất hiện trong danh mục endpoint.
 
-### 2.3 `POST /api/v1/auth/refresh`
+## Danh mục endpoint
 
-Exchanges a refresh token for a new access token. Response `200` with the same shape as login.
+Cột quyền ghi attribute ở controller và action. Dấu ` + ` nghĩa là cần thỏa mãn mọi điều kiện; trong cùng một tập role chỉ cần một role. `JWT` chỉ mô tả tầng xác thực. Handler còn kiểm tra phân công và trạng thái. Controller Auth có AllowAnonymous, nhưng thao tác hồ sơ/đổi mật khẩu kiểm tra người gọi trong handler. Query và body lấy từ schema OpenAPI.
 
-### 2.4 `POST /api/v1/auth/forgot-password` / `POST /api/v1/auth/reset-password`
+### Accessories
 
-Initiates and completes the password-reset flow (Report-3 §III.2.2). Reset token delivered by email (`MSG-XX`).
+[Controller](../backend/PianoBeauty.API/Controllers/AccessoriesController.cs)
 
-### 2.5 `GET /api/v1/me`
-
-Returns the authenticated user's profile and active roles.
-
-### 2.6 `POST /api/v1/me/change-password`
-
-Changes the authenticated user's own password (`MSG17` on policy violation).
-
-### 2.7 Protected endpoints and permissions (KAN-26)
-
-All API endpoints require a valid JWT bearer token by default. The following endpoints are anonymous:
-
-- `POST /api/v1/auth/login`
-- `GET /health`
-
-The implemented permission policies are:
-
-| Endpoint group | HTTP methods | Permission |
-|---|---|---|
-| Master data (`brands`, `instrument-types`, `instrument-models`, `suppliers`, `batches`, `warehouses`, `warehouse-locations`) | `GET` | `master-data.read` |
-| Master data (`brands`, `instrument-types`, `instrument-models`, `suppliers`, `batches`, `warehouses`, `warehouse-locations`) | `POST`, `PUT`, `DELETE` | `master-data.write` |
-| Instruments | `GET` | `inventory.read` |
-| Instruments | `POST`, `PUT`, `PATCH`, `DELETE` | `inventory.write` |
-
-Unauthenticated requests return `401`. Authenticated users without the required permission return `403`. Permissions are resolved from the user's role through the `RolePermissions` table.
-
-### 2.8 User, role and permission management (KAN-27)
-
-The following administrative endpoints are implemented and require the listed permission:
-
-| Endpoint | Methods | Permission |
-|---|---|---|
-| `/api/v1/users` | `GET`, `POST` | `user.manage` |
-| `/api/v1/users/{id}` | `GET`, `PUT`, `DELETE` | `user.manage` |
-| `/api/v1/users/{id}/roles` | `POST` | `user.manage` |
-| `/api/v1/roles` | `GET`, `POST` | `role.manage` |
-| `/api/v1/roles/{id}` | `GET`, `PUT`, `DELETE` | `role.manage` |
-| `/api/v1/roles/{id}/permissions` | `PATCH` | `role.manage` |
-| `/api/v1/permissions` | `GET`, `POST` | `permission.manage` |
-| `/api/v1/permissions/{id}` | `GET`, `PUT`, `DELETE` | `permission.manage` |
-
-`DELETE /api/v1/users/{id}` deactivates the account by setting `isActive=false`. A user has one role through `roleId`; assigning another role replaces the current role. Role and permission deletion returns `409` when the record is still referenced.
-
-## 3. FE1 — Instrument Management
-
-### 3.1 `GET /api/v1/instruments`
-
-List + paginate. Filters: `typeId`, `brandId`, `warehouseId`, `status`, `lifecycleStatus`, `locationId`, `q` (search).
-
-```json
-{
-  "items": [
-    {
-      "instrumentId": 1,
-      "inventoryNumber": "INS-20261001-0001",
-      "serialNumber": "3049182",
-      "instrumentTypeId": 2,
-      "instrumentTypeName": "Upright Piano",
-      "modelId": 3,
-      "brandName": "Yamaha",
-      "modelName": "U3",
-      "locationId": 2,
-      "locationCode": "A-02",
-      "locationName": "Cell A-02",
-      "condition": "New",
-      "status": "Available",
-      "receivedDate": "2026-02-20T00:00:00Z"
-    }
-  ],
-  "total": 250,
-  "page": 1,
-  "pageSize": 20
-}
-```
-
-`brandName` and `modelName` are server-resolved display fields. The warehouse-location map uses their trimmed concatenation as the primary label for an occupied instrument cell. `instrumentId` and `inventoryNumber` remain identifiers and must not be used as that cell label.
-
-### 3.2 `GET /api/v1/instruments/{id}`
-
-Returns instrument detail including current warehouse, location, lifecycle and links to history.
-
-### 3.3 `POST /api/v1/instruments` (Admin / Manager)
-
-Creates a new instrument master record. Enforces unique serial number (`MSG11`).
-
-### 3.4 `PATCH /api/v1/instruments/{id}` (Admin / Manager)
-
-Updates editable fields. Rejected when lifecycle status is terminal (`MSG12`).
-
-### 3.5 `GET /api/v1/instruments/{id}/history`
-
-Returns the chronological list of `InventoryTransaction`s, `RepairOrder`s, adjustments and status transitions for the instrument.
-
-Implemented scope: **`InventoryTransaction` movements only** (`GET /api/v1/instruments/{id}/history`, permission `inventory.read`). Repair orders, inspections and status transitions are not merged into this timeline yet — they are tracked separately. The endpoint is read-only and never appends, updates or deletes (`specs/domains.md` §3 append-only rule).
-
-Ordered by `occurredAt` **ascending** (oldest first) because the FE renders a vertical timeline, unlike the movement grid in §4.4 which is newest-first. Not paged: one instrument's history is short and the FE needs the full ordering to draw the track.
-
-An instrument that has never moved returns `200` with an empty array — "no history yet" is a valid state, not a `404`.
-
-Response `200`:
-
-```json
-[
-  {
-    "inventoryTransactionId": 40,
-    "transactionType": "Receipt",
-    "fromLocation": null,
-    "toLocation": "Main Warehouse / A-02",
-    "performedByUsername": "wh.manager",
-    "occurredAt": "2026-09-26T09:00:00Z",
-    "notes": "Received against PO-2026-0042",
-    "referenceType": "ReceivingRecord",
-    "referenceId": 7
-  },
-  {
-    "inventoryTransactionId": 41,
-    "transactionType": "TransferOut",
-    "fromLocation": "Main Warehouse / A-02",
-    "toLocation": null,
-    "performedByUsername": "wh.manager",
-    "occurredAt": "2026-09-26T10:30:00Z",
-    "notes": "Move to service floor",
-    "referenceType": null,
-    "referenceId": null
-  }
-]
-```
-
-`fromLocation` / `toLocation` merge the warehouse name and the location code into a single display label (`"<Warehouse> / <LocationCode>"`) and are `null` when that side of the movement is absent.
-
-| Status | Condition |
-|---|---|
-| `400` | `id` is not a positive number. |
-| `401` | Missing or invalid token. |
-| `403` | Token without `inventory.read`. |
-| `404` | Instrument not found. |
-
-### 3.6 `GET /api/v1/instruments/{id}/status` / `GET /api/v1/instruments/{id}/repair-status`
-
-Lightweight status endpoints for UI polling.
-
-### 3.7 `PATCH /api/v1/instruments/{id}/status`
-
-Transitions the instrument's status / lifecycle status according to the rules in `domains.md` §3. Enforces:
-
-- one-way lifecycle (`Received → ... → Sold | Scrapped`);
-- "Ready for Resale" requires a passed quality check (`MSG15`);
-- terminal states cannot be reopened.
-
-## 4. FE2 — Inventory Management
-
-### 4.1 `GET /api/v1/inventory` (Manager / Staff)
-
-List inventory records (joined instrument + location + status). Filters: `warehouseId`, `locationId`, `status`, `q`.
-
-### 4.2 `GET /api/v1/inventory/{instrumentId}` / `GET /api/v1/inventory/{instrumentId}/stock`
-
-Per-instrument stock view + level-monitor result (`UC-18`).
-
-### 4.3 `POST /api/v1/inventory/transactions`
-
-Creates a new `InventoryTransaction` (`Receipt / Outbound / Transfer / Adjustment / Return`). Append-only. Triggers FIFO recommendation for outbound operations.
-
-Request:
-
-```json
-{
-  "instrumentId": 1,
-  "transactionType": "Outbound",
-  "fromLocationId": "A-02",
-  "toLocationId": null,
-  "quantity": 1,
-  "referenceDocument": "SO-202609-0001",
-  "remarks": "Issued against sales order"
-}
-```
-
-### 4.4 `GET /api/v1/inventory/transactions?instrumentId=&from=&to=&type=`
-
-Search the append-only transaction log. Read-only: the log is never updated or deleted (`specs/domains.md` §3 append-only rule). Permission: `inventory.read`.
-
-Filters (combined with AND):
-
-| Param | Type | Notes |
-|---|---|---|
-| `instrumentId` | long | Exact match. |
-| `type` | string | Exact match on `TransactionType`. |
-| `from` | datetime | Inclusive lower bound on `transactionDate`. |
-| `to` | datetime | Inclusive upper bound on `transactionDate`. |
-| `warehouseId` | long | Matches the **origin or destination** warehouse. |
-| `performedBy` | long | Exact user id. |
-| `page` | int | 1-based. `< 1` clamps to `1`. |
-| `pageSize` | int | `< 1` falls back to `20`; `> 100` clamps to `100`. |
-
-Ordered by `transactionDate` descending, tie-broken by `inventoryTransactionId` descending so paging is stable when several movements share a timestamp.
-
-`type` is **not** validated against a whitelist. The values currently written by the code are `Receipt`, `TransferOut`, `TransferIn` and `Adjustment`; an unrecognised value is a valid search that simply matches nothing (HTTP `200` with an empty page), which keeps any historical row findable after the value set grows.
-
-> **Spec mismatch (open)**: `docs/SPEC/database.md` §30 still lists `RECEIVE / TRANSFER / ADJUST / RETURN / DISPOSAL`. The shipped code writes the PascalCase values above. Queries follow the code; `docs/SPEC/database.md` §30 has not been rewritten yet.
-
-Response `200`:
-
-```json
-{
-  "items": [
-    {
-      "inventoryTransactionId": 41,
-      "instrumentId": 1,
-      "inventoryNumber": "INS-20260926-0001",
-      "transactionType": "TransferOut",
-      "fromWarehouseId": 1,
-      "fromWarehouseName": "Main Warehouse",
-      "fromLocationId": 2,
-      "fromLocationCode": "A-02",
-      "toWarehouseId": null,
-      "toWarehouseName": null,
-      "toLocationId": null,
-      "toLocationCode": null,
-      "referenceType": null,
-      "referenceId": null,
-      "performedBy": 7,
-      "performedByUsername": "wh.manager",
-      "transactionDate": "2026-09-26T10:30:00Z",
-      "notes": "Move to service floor"
-    }
-  ],
-  "total": 250,
-  "page": 1,
-  "pageSize": 20
-}
-```
-
-Warehouse names, location codes and the actor username are resolved server-side so the FE never has to join.
-
-| Status | Condition |
-|---|---|
-| `400` | Malformed query parameters. |
-| `401` | Missing or invalid token. |
-| `403` | Token without `inventory.read`. |
-
-### 4.5 `POST /api/v1/inventory/transfer`
-
-Moves one instrument to another warehouse location (`UC-16`, `UC-16A`) and creates a paired `TransferOut` + `TransferIn` transaction. Both writes plus the instrument location update run in a single database transaction. The manual drag-and-drop arrangement mode reuses this endpoint; it does not introduce a separate movement API.
-
-Permission: `inventory.write`.
-
-Request:
-
-```json
-{
-  "instrumentId": 1,
-  "toLocationId": 3,
-  "notes": "Manual warehouse arrangement: A-01 -> A-02"
-}
-```
-
-Response `201`:
-
-```json
-{
-  "instrumentId": 1,
-  "inventoryNumber": "INS-20260926-0001",
-  "fromLocationId": 2,
-  "toLocationId": 3,
-  "transferOutTransactionId": 41,
-  "transferInTransactionId": 42,
-  "transferredAt": "2026-09-26T10:30:00Z"
-}
-```
-
-| Status | Condition |
-|---|---|
-| `400` | Target location equals the instrument's current location. |
-| `404` | Instrument or target location not found. |
-| `409` | Instrument is `Sold` or `Scrapped` (terminal), or the target location is inactive, archived, not an instrument location, or already occupied. |
-
-The server is authoritative for target availability and must recheck it within the transfer transaction to prevent two concurrent manual moves from occupying the same instrument cell.
-
-### 4.5A `GET /api/v1/inventory/smart-arrangement/preview`
-
-Builds a read-only `UC-16B` proposal from the current active instrument-location map. It separates New/Used areas, assigns one aisle per Brand, and proposes moves from the highest occupied cell into earlier gaps. This call performs no database mutation.
-
-Permission: `inventory.read`.
-
-Response `200` (abbreviated):
-
-```json
-{
-  "planId": "64_CHARACTER_SHA256_STATE_HASH",
-  "generatedAt": "2026-11-01T09:30:00Z",
-  "hasChanges": true,
-  "eligibleInstrumentCount": 10,
-  "moveCount": 1,
-  "locationUpdateCount": 4,
-  "zones": [
-    { "zone": "Khu vực Đàn Mới", "instrumentCount": 6, "aisleCount": 2 },
-    { "zone": "Khu vực Đàn Cũ", "instrumentCount": 4, "aisleCount": 2 }
-  ],
-  "locationUpdates": [
-    {
-      "locationId": 5,
-      "locationCode": "YAMAHA-05",
-      "fromZone": "Khu chung",
-      "fromAisle": "Dãy chung",
-      "toZone": "Khu vực Đàn Mới",
-      "toAisle": "Dãy Yamaha",
-      "reason": "Phân ô vào Khu vực Đàn Mới, Dãy Yamaha."
-    }
-  ],
-  "moves": [
-    {
-      "instrumentId": 10,
-      "inventoryNumber": "INS-20261101-0010",
-      "instrumentName": "Yamaha U1",
-      "conditionGroup": "Khu vực Đàn Mới",
-      "brandName": "Yamaha",
-      "fromLocationId": 10,
-      "fromLocationCode": "YAMAHA-10",
-      "toLocationId": 5,
-      "toLocationCode": "YAMAHA-05",
-      "aisle": "Dãy Yamaha",
-      "reason": "Lấp ô trống YAMAHA-05 bằng đàn ở vị trí cao nhất YAMAHA-10."
-    }
-  ],
-  "warnings": []
-}
-```
-
-The `planId` is a deterministic hash of relevant locations and placed instruments. `generatedAt` is informational and is not part of the hash.
-
-### 4.5B `POST /api/v1/inventory/smart-arrangement/apply`
-
-Applies exactly one current preview. It does not accept client-authored moves; the server rebuilds the proposal under row locks and compares the submitted `planId` before mutation.
-
-Permission: `inventory.write`.
-
-Request:
-
-```json
-{
-  "planId": "64_CHARACTER_SHA256_STATE_HASH"
-}
-```
-
-Response `200`:
-
-```json
-{
-  "planId": "64_CHARACTER_SHA256_STATE_HASH",
-  "appliedAt": "2026-11-01T09:31:00Z",
-  "movedInstrumentCount": 1,
-  "updatedLocationCount": 4
-}
-```
-
-| Status | Meaning |
-|---|---|
-| `400` | Missing or malformed `planId`. |
-| `401` | Caller is not authenticated. |
-| `403` | Caller lacks `inventory.write`. |
-| `409` | Warehouse state changed after preview; preview again before applying. |
-
-Every proposed move appends `TransferOut` + `TransferIn` with `ReferenceType = SmartInventoryArrangement`. Location metadata, instrument location changes, and all transaction rows commit atomically.
-
-### 4.6 `POST /api/v1/inventory/assign-location`
-
-Assigns / changes the warehouse location for an instrument (`UC-15`, `UC-16`).
-
-### 4.7 `POST /api/v1/inventory/return`
-
-Records a customer / repair return (`Return` transaction type).
-
-### 4.8 `GET /api/v1/inventory/fifo-recommendation`
-
-Returns the FIFO-recommended outbound candidate(s) given a filter (`warehouseId`, `typeId`, `brandId`, `condition`).
-
-## 5. FE3 — Repair Management
-
-### 5.1 `GET /api/v1/repair-orders`
-
-Paginated list. Filters: `status`, `technicianId`, `instrumentId`, `from`, `to`.
-
-### 5.2 `POST /api/v1/repair-orders` (Manager)
-
-Creates a repair order. Auto-generates `repairOrderCode` (e.g. `RO-202609-0001`).
-
-### 5.3 `GET /api/v1/repair-orders/{id}` / `GET /api/v1/repair-orders/{id}/parts`
-
-Detail and part-line list.
-
-### 5.4 `PATCH /api/v1/repair-orders/{id}/assign` (Manager)
-
-Assigns a repair technician.
-
-### 5.5 `GET /api/v1/repair-orders/my`
-
-Returns tasks assigned to the logged-in technician.
-
-### 5.6 `POST /api/v1/repair-orders/{id}/diagnosis` (Technician)
-
-Records diagnosis.
-
-### 5.7 `POST /api/v1/repair-orders/{id}/requirements` (Technician)
-
-Records required operations / parts (BOM).
-
-### 5.8 `POST /api/v1/repair-orders/{id}/parts` (Technician)
-
-Records actual parts consumed. Triggers:
-
-- stock decrement (`SPARE_PART.current_quantity`);
-- abnormal-consumption detection (variance vs. estimate, `MSG13` if exceeded);
-- audit-log entry.
-
-```json
-{
-  "sparePartId": 12,
-  "actualQuantityUsed": 3,
-  "actualUnitCost": 120000,
-  "varianceReason": null
-}
-```
-
-### 5.9 `POST /api/v1/repair-orders/{id}/start` / `POST .../complete`
-
-State transitions. `Complete` requires all `REPAIR_PART` lines to have `actualQuantityUsed` filled in.
-
-### 5.10 `POST /api/v1/repair-orders/{id}/report-unrepairable`
-
-Records the technician's verdict that the instrument cannot be repaired; routes the order to `Cancelled` (or a manager-defined terminal).
-
-### 5.11 `GET /api/v1/repair-orders/{id}/history`
-
-Returns the order's full status / part / quality timeline.
-
-### 5.12 `POST /api/v1/repair-orders/{id}/quality-check` (Manager)
-
-Records a `QUALITY_CHECK` result. Once submitted (`Pass | Fail | Conditional`) the record is **immutable** (`MSG15` on failure).
-
-### 5.13 `POST /api/v1/repair-orders/{id}/approve` / `POST .../reject`
-
-Wrapper endpoints for `Approve Repair Completion` and `Reject Repair Completion`. Reject triggers a rework loop (status `Quality Inspection` → `In Progress / Rejected`).
-
-## 6. FE4 — Spare-Part Management
-
-### 6.1 `GET /api/v1/spare-parts`
-
-Paginated. Filters: `category`, `status`, `belowThreshold=true`, `q`.
-
-- `belowThreshold=true` → chỉ trả Items có `StockQuantity < MinStockThreshold` (cho phép Manager cảnh báo tồn kho thấp).
-- Các filter khác tùy chọn; kết hợp bằng AND.
-
-### 6.2 `GET /api/v1/spare-parts/{id}`
-
-### 6.3 `POST /api/v1/spare-parts` (Manager)
-
-Creates a new spare part. Enforces unique SKU code (`MSG11`).
-
-### 6.4 `PATCH /api/v1/spare-parts/{id}` (Manager)
-
-Updates editable fields. **Never** updates `currentQuantity` directly; only via inventory transactions (`MSG09`).
-
-### 6.5 `PATCH /api/v1/spare-parts/{id}/thresholds` (Manager)
-
-Sets `minimumStockLevel` and `reorderPoint`.
-
-### 6.6 `POST /api/v1/spare-parts/{id}/receipt` (Manager / Staff)
-
-Records a spare-part receipt (creates an `INVENTORY_TRANSACTION` of type `Receipt`).
-
-### 6.7 `POST /api/v1/spare-parts/{id}/consume` (Technician)
-
-Records consumption; requires `repairOrderId`. Triggers abnormal-consumption detection.
-
-### 6.8 `GET /api/v1/spare-parts/{id}/consumption-history`
-
-Paginated list of `REPAIR_PART` lines for this spare part.
-
-### 6.9 `GET /api/v1/spare-part-notes` (Manager)
-
-List notes đề xuất mua Linh kiện. Filter: `status` (Draft | Converted | Archived).
-
-### 6.10 `GET /api/v1/spare-part-notes/{id}` (Manager)
-
-Chi tiết một Note.
-
-### 6.11 `POST /api/v1/spare-part-notes` (Manager)
-
-Tạo Note mới. Payload:
-
-```json
-{
-  "title": "Note mua hàng Q4/2026",
-  "description": "Mô tả (optional)",
-  "warehouseId": 1,
-  "preferredSupplierId": 2,
-  "items": [
-    {
-      "sparePartId": 10,
-      "recommendedQuantity": 5,
-      "estimatedUnitPrice": 1500000,
-      "note": "Ghi chú (optional)"
-    }
-  ]
-}
-```
-
-- Tự động snapshot `PartNameSnapshot`, `UnitSnapshot` từ SparePart tại thời điểm tạo.
-- Status ban đầu = "Draft".
-
-### 6.12 `PUT /api/v1/spare-part-notes/{id}` (Manager)
-
-Cập nhật Note. Với `status=Draft` cho thay items; với `status=Converted/Archived` chỉ sửa Title/Description.
-
-### 6.13 `DELETE /api/v1/spare-part-notes/{id}` (Manager)
-
-Xóa Note. **Chỉ cho phép xóa Note ở `Draft` hoặc `Archived`**; trả 409 nếu `Converted` (giữ audit trail).
-
-### 6.14 `POST /api/v1/spare-part-notes/{id}/convert` (Manager)
-
-Chuyển Note thành Purchase Proposal. Hành vi:
-
-- Yêu cầu Note ở `Draft`; 409 nếu Converted/Archived.
-- Tạo PurchaseProposal với `Status=PendingApproval`, `sparePartItems[]` map từ Note items.
-- Snapshot từ `SparePartNoteItem` → `PurchaseProposalSparePartItem` (PartName/Unit/Quantity/Price).
-- Sau convert: `SparePartNote.Status=Converted`, `ConvertedToProposalId`, `ConvertedAt`.
-- Trả 201 + PurchaseProposalDto.
-
-## 7. FE5 — Purchase & Replenishment Management
-
-### 7.1 `POST /api/v1/purchase/recommendations/generate` (Manager)
-
-Generates replenishment recommendations based on configured reorder rules.
-
-### 7.2 `GET /api/v1/purchase/recommendations`
-
-List pending recommendations.
-
-### 7.3 `POST /api/v1/purchase/proposals` (Manager)
-
-Creates a proposal from one or more recommendations.
-
-### 7.4 `GET /api/v1/purchase/proposals` / `GET /api/v1/purchase/proposals/{id}`
-
-### 7.5 `POST /api/v1/purchase/proposals/{id}/approve` / `POST .../reject` (Business Owner)
-
-Decision endpoints.
-
-### 7.6 `GET /api/v1/purchase/history`
-
-Historical purchase / replenishment records.
-
-## 8. FE6 — Receiving & Stock Adjustment Management
-
-### 8.1 `POST /api/v1/receiving/records` (Manager / Staff)
-
-Creates a receiving record header. Supports batch receiving.
-
-### 8.2 `POST /api/v1/receiving/records/{id}/instruments` (Manager / Staff)
-
-Adds an individual instrument to the receiving record (`UC-58`).
-
-### 8.3 `POST /api/v1/receiving/records/{id}/inspect` (Manager / Staff)
-
-Records the result of quantity / condition inspection.
-
-### 8.4 `POST /api/v1/receiving/records/{id}/discrepancy` (Manager / Staff)
-
-Reports a receiving discrepancy (`UC-60`).
-
-### 8.4a Receiving endpoints as implemented (KAN-NEW)
-
-The four endpoints above are shipped by `ReceivingController` (route `api/v1/receiving/records`),
-together with two read endpoints. Permissions reuse the inventory codes because receiving
-materialises `Instrument` rows and `InventoryTransaction(Receipt)` entries (AGENT.md §3, §4).
-
-| Endpoint | Methods | Permission | Purpose |
+| Method và path | Quyền attribute | Query | Body |
 |---|---|---|---|
-| `/api/v1/receiving/records` | `GET` | `inventory.read` | Paged, filterable list (`supplierId`, `warehouseId`, `status`, `search`, `page`, `pageSize`). |
-| `/api/v1/receiving/records` | `POST` | `inventory.write` | Creates the receiving record header (`UC-57`). |
-| `/api/v1/receiving/records/{id}` | `GET` | `inventory.read` | Full aggregate: header, supplier/batch/warehouse names, all lines, latest inspection. |
-| `/api/v1/receiving/records/{id}/instruments` | `POST` | `inventory.write` | Adds one instrument line (`UC-58`). The record must still be `Draft`. |
-| `/api/v1/receiving/records/{id}/discrepancy` | `POST` | `inventory.write` | Flags one line as failed (`UC-60`); the line is identified by `receivingInstrumentId` in the body. |
-| `/api/v1/receiving/records/{id}/inspect` | `POST` | `inventory.write` | Finalises inspection (`UC-59`), materialising instruments atomically. |
+| `GET /api/v1/accessories` | inventory.read | `search`, `category`, `locationId` | `—` |
+| `POST /api/v1/accessories` | inventory.read + inventory.write | — | `CreateAccessoryDto` |
+| `DELETE /api/v1/accessories/{id}` | inventory.read + inventory.write | — | `—` |
+| `GET /api/v1/accessories/{id}` | inventory.read | — | `—` |
+| `PUT /api/v1/accessories/{id}` | inventory.read + inventory.write | — | `UpdateAccessoryDto` |
 
-Workflow status: `Draft` → `Completed` when every line passes, `Discrepancy` when at least one
-line fails, `Cancelled` is reserved for the terminal cancel flow. Lines are immutable once the
-record leaves `Draft`, so both `/instruments` and `/discrepancy` return `409 Conflict` afterwards.
-`/inspect` materialises one `Instrument` per passing line with a server-generated
-`InventoryNumber` (`INS-yyyyMMdd-NNNN`) and one append-only `InventoryTransaction`
-(`TransactionType = Receipt`, `ReferenceType = ReceivingRecord`); the whole operation is
-atomic, so a failure leaves the record in `Draft`.
+### Accounting
 
-#### Invoice receiving workflow
+[Controller](../backend/PianoBeauty.API/Controllers/AccountingController.cs)
 
-Routes below are relative to `/api/v1`. Each row maps a user action to the existing HTTP calls. The import UI submits structured document data. Selecting **Mở PDF gốc** splits the current extraction or reconciliation panel. The processed document stays on the left and the browser PDF viewer displays the selected local file on the right. Opening and closing the viewer are client-side actions and send no API request. The existing original-file endpoints remain available for historical attachments.
-
-| Action | Endpoint and controller | Observable result |
-|---|---|---|
-| Save contract | `POST /sales-contracts` — `SalesContractsController` | Save returns the contract, with `201` for creation and `200` for an update. The selected file stays in the browser session. |
-| Save imported invoice | `POST /invoices`, then `PUT /sales-contracts/{id}/status` for its linked Contract | On explicit save, the client submits the reviewed line items, recalculated totals and current reconciliation summary. Both direct import and import from Contract follow this sequence. If the status update fails, retrying the same draft resumes at the status update. |
-| Create or open receipt | `PUT /invoices/{id}/status` — `InvoicesController`; `GET /receiving/records` and `GET /receiving/records/{id}` — `ReceivingController` | The invoice button sends `status: "AwaitingReceiving"`. Status update and lookup do not create a receipt. The separate standalone `POST /receiving/records` returns a draft header with `201`. |
-| Confirm actual receipt | `POST /receiving/records/finalize-invoice` — `InvoiceReceivingController` | Takes the invoice number, actual piano, accessory and spare-part lines, locations, exchange rate, final amount and shortage resolution (`full`, `deduct` or `compensation`). Returns `200` with `receivingRecordId`, `receivingCode` and `status`. |
-
-**Compatibility requirements for the CQRS refactor**
-
-- Keep routes, verbs, request fields, upload formats, response fields, status codes and authorization policies. Finalization requires inventory read and write permissions, with additional master-data read and write permissions when the request contains spare parts.
-- Keep one transaction for invoice finalization. The receipt, inventory writes, invoice snapshot and linked document statuses commit together. A retry for an already-completed, linked receipt returns its identifiers without posting stock twice. A conflicting active receipt returns `409`; an unknown invoice returns `404`.
-- `POST /receiving/records/finalize-invoice/{recordId}/recover-deduction` closes an eligible interrupted deduction after checking the receipt, linked Invoice, actual received items and the `Receipt` ledger. `GET /receiving/records/{id}` exposes `canRecoverInvoiceDeduction` for the detail action. See [Invoice deduction recovery](inbound-invoice-deduction-recovery.md).
-- `POST /receiving/records/{id}/complete` explicitly posts stock for standalone receipts with adequate quantities and a selected location for every piano. It replaces the retired action that confirmed quantities and waited for placement.
-- Controllers bind HTTP input, enforce endpoint authorization, send MediatR commands or queries and map `Result<T>` to HTTP. Application handlers own the transitions and coordinate persistence through `Application.Common.Interfaces`. Use FluentValidation for request validation. Infrastructure implements the interfaces with EF Core and supplies the transaction. Preserve existing JSON shapes through DTOs so controllers can stop returning EF entities.
-- Check compatibility with handler tests for transitions and failure rules, and HTTP integration tests for create versus update, read-only lookup, rollback and repeated finalization. Verify both the receipt response and the resulting stock quantities.
-
-### 8.5 `POST /api/v1/stocktakes` (Manager / Staff)
-
-Creates a stocktake session (`UC-61`).
-
-### 8.6 `POST /api/v1/stocktakes/{id}/details`
-
-Adds / updates a counted quantity for one instrument at one location. Variance is computed server-side.
-
-### 8.7 `POST /api/v1/stocktakes/{id}/submit` (Staff)
-
-Submits the stocktake for manager review.
-
-### 8.8 `POST /api/v1/stocktakes/{id}/review` (Manager)
-
-Reviews discrepancies and either approves or rejects the stocktake.
-
-### 8.9 `POST /api/v1/stocktakes/{id}/reconcile` (Manager)
-
-Posts the approved variances as `Adjustment` transactions. Locks the stocktake.
-
-### 8.10 Inspection management (KAN-28)
-
-Inspection records and their criteria are exposed through the following endpoints:
-
-| Endpoint | Methods | Permission |
-|---|---|---|
-| `/api/v1/inspections` | `GET`, `POST` | `inspection.read` / `inspection.write` |
-| `/api/v1/inspections/{id}` | `GET`, `PUT`, `DELETE` | `inspection.read` / `inspection.write` |
-| `/api/v1/inspection-items` | `GET`, `POST` | `inspection.read` / `inspection.write` |
-| `/api/v1/inspection-items/{id}` | `GET`, `PUT`, `DELETE` | `inspection.read` / `inspection.write` |
-
-Inspection detail responses include the related instrument, inspector and inspection items. `InstrumentId` and `InspectorId` are validated before creation or update. `result` accepts `PASSED` or `FAILED` in the current database contract. Because inspections and inspection items are historical data, DELETE endpoints return `409 Conflict` instead of physically deleting records.
-
-### 8.11 Inspection result and history (KAN-29)
-
-| Endpoint | Method | Permission | Purpose |
+| Method và path | Quyền attribute | Query | Body |
 |---|---|---|---|
-| `/api/v1/inspections/complete` | `POST` | `inspection.write` | Records a completed inspection and all criteria atomically. |
-| `/api/v1/inspections/history?instrumentId={id}` | `GET` | `inspection.read` | Returns the inspection history of one instrument in chronological order. |
-
-Completing an inspection requires an existing instrument, an active inspector, a final `PASSED` or `FAILED` result, and at least one unique criterion. The inspection header and its criteria are saved in one transaction. Historical records are retained; the existing inspection DELETE endpoint returns `409 Conflict`.
-
-### 8.12 `POST /api/v1/stocktakes/{id}/close`
-
-Closes the stocktake (terminal). Cannot be reopened.
-
-### 8.13 `POST /api/v1/inventory/adjustments`
-
-Creates a one-off stock adjustment outside a stocktake (e.g. damage / loss recorded by staff, approved by manager).
-
-Permission: `inventory.write` (Warehouse Staff or Manager may file it).
-
-Request:
-
-```json
-{
-  "instrumentId": 1,
-  "adjustmentType": "Damaged",
-  "quantity": 1,
-  "reason": "Water damage on the left pedal"
-}
-```
-
-`adjustmentType` accepts `Damaged` (UC-62) or `Lost` (UC-63). `quantity` must be `1` because the transaction log has no quantity column — one adjustment line means one instrument. The response is a `StockAdjustment` with `status = "Pending"`, a server-side code `ADJ-yyyyMMdd-NNNN`, and `referenceTransactionId = null`: **filing an adjustment does not touch stock**.
-
-| Status | Condition |
-|---|---|
-| `400` | Blank reason, unknown `adjustmentType`, or `quantity != 1`. |
-| `404` | Instrument not found. |
-| `409` | Instrument is `Sold` / `Scrapped`, or another `Pending` adjustment already exists for it. |
-
-### 8.14 `POST /api/v1/inventory/adjustments/{id}/approve` / `POST .../reject` (Manager)
-
-Approval workflow. Permission: **`inventory.adjustment.approve`**, seeded for `WAREHOUSE_MANAGER` and `ADMIN` only — Warehouse Staff can file an adjustment but cannot review it (`specs/user-roles.md` §4).
-
-`approve` takes no body. It requires the adjustment to be `Pending` (`Approved` / `Rejected` are terminal → `409`). In one transaction it appends a single `Adjustment` `InventoryTransaction` with `referenceType = "StockAdjustment"` and `referenceId = {id}`, links it back through `referenceTransactionId`, and then:
-
-- `Lost` → `Instrument.status` becomes `Scrapped` (terminal).
-- `Damaged` → the instrument keeps its current status; the reason is appended to `Instrument.Notes`.
-
-`reject` requires a non-blank `rejectionReason`. It changes the status only — no transaction is appended and the instrument is untouched (`specs/domains.md` §3 append-only rule).
-
-Both return `200` with the updated `StockAdjustment`. `404` when the adjustment does not exist.
-
-> **Not implemented in v1**: the per-manager monetary approval limit (MSG17 / Report-3 "Direct Stock Adjustment Approval Limit"). v1 has no `WAREHOUSE_MANAGER` profile entity (see `AGENT.md` §1), so the gate is role-based only. Tracked as a TODO in `specs/domains.md` §6.
-
-### 8.15 Repair order and detail management (KAN-30)
-
-| Endpoint | Methods | Permission |
-|---|---|---|
-| `/api/v1/repair-orders` | `GET`, `POST` | `repair.read` / `repair.write` |
-| `/api/v1/repair-orders/{id}` | `GET`, `PUT`, `DELETE` | `repair.read` / `repair.write` |
-| `/api/v1/repair-details` | `GET`, `POST` | `repair.read` / `repair.write` |
-| `/api/v1/repair-details/{id}` | `GET`, `PUT`, `DELETE` | `repair.read` / `repair.write` |
-
-Repair order creation validates that the instrument exists, is a used instrument, is not sold or scrapped, and that the technician is active. New orders start at `PENDING`. Valid transitions are `PENDING` → `IN_PROGRESS` → `COMPLETED` or `CANCELLED`; terminal repair orders cannot receive new or updated details. Repair orders, repair details and repair parts are historical data, so DELETE endpoints return `409 Conflict` rather than physically deleting records.
-
-## 9. FE7 — Dashboard & Reporting
-
-### 9.1 `GET /api/v1/reports/dashboards/warehouse`
-
-Returns warehouse KPIs: stock counts, aging buckets, throughput, low-stock alerts.
-
-### 9.2 `GET /api/v1/reports/dashboards/business`
-
-Business-owner view: consolidated value, aging KPIs, repair cost KPIs.
-
-### 9.3 `GET /api/v1/reports/inventory?type=summary|aging|lowstock|discrepancy`
-
-Inventory reports.
-
-| Type | Description |
-|---|---|
-| `summary` | Counts and totals by category / brand / location. |
-| `aging` | Aging buckets (0-60, 61-120, 121-180, >180 days). |
-| `lowstock` | Items below reorder point / minimum level. |
-| `discrepancy` | Stocktake variances and adjustment history. |
-
-### 9.4 `GET /api/v1/reports/repair?type=summary|cost|statistics`
-
-| Type | Description |
-|---|---|
-| `summary` | Repair volume by status / technician. |
-| `cost` | Aggregated repair cost (parts + labour if captured). |
-| `statistics` | Throughput, turnaround time, technician performance. |
-
-### 9.5 `GET /api/v1/reports/movements`
-
-Stock-movement history (receipts / issues / transfers / adjustments) over a period.
-
-### 9.6 `GET /api/v1/reports/export?format=csv|xlsx&...`
-
-Returns the report as a binary stream (`Content-Disposition: attachment`). Format selection honoured per Report-3 OR-11.
-
-## 10. FE8 — User, Role & Audit Management
-
-### 10.1 `GET /api/v1/users` (Admin)
-
-Paginated user list. Filters: `status`, `role`, `q`.
-
-### 10.2 `POST /api/v1/users` (Admin)
-
-Creates a new user account. May optionally attach a single staff profile (one of `WAREHOUSE_MANAGER`, `WAREHOUSE_STAFF`, `REPAIR_TECHNICIAN`) — enforces 1:1 linkage.
-
-### 10.3 `GET /api/v1/users/{id}` / `PATCH /api/v1/users/{id}` / `POST /api/v1/users/{id}/deactivate`
-
-### 10.4 `POST /api/v1/users/{id}/reset-password` (Admin)
-
-Issues a temporary password and sends it via email.
-
-### 10.5 `POST /api/v1/users/{id}/roles` (Admin)
-
-Assigns a role to the user. The role maps to one of the five canonical roles; assigning a second role is rejected unless an explicit multi-role model is later approved.
-
-### 10.6 `GET /api/v1/roles` / `GET /api/v1/roles/{id}`
-
-Lists roles and their permission scopes (mirror of the matrix in `user-roles.md`).
-
-### 10.7 `PATCH /api/v1/roles/{id}/permissions` (Admin)
-
-Updates the permissions associated with a role. Audited.
-
-### 10.8 `GET /api/v1/audit-log`
-
-Searchable audit log of user actions, with filters `actorId`, `action`, `entityType`, `entityId`, `from`, `to`.
-
-## 11. FE9 — Authentication & System Management
-
-### 11.1 Profile & password
-
-Already covered in §2.5, §2.6.
-
-### 11.2 `GET /api/v1/system/configuration` / `PUT /api/v1/system/configuration` (Admin)
-
-Reads and updates the global system parameters (warehouse / inventory parameters — Report-3 `UC-93`, `UC-94`, `UC-95`).
-
-### 11.3 `GET /api/v1/system/health`
-
-Liveness probe (no auth).
-
-### 11.4 `GET /api/v1/system/health/deep` (Admin)
-
-DB connectivity, cache, mail-server probe.
-
-### 11.5 `GET /api/v1/system/errors` (Admin)
-
-Paged system error log.
-
-### 11.6 `GET /api/v1/system/metrics` (Admin)
-
-Throughput, response-time histogram, resource usage.
-
-## 12. External integrations
-
-### 12.1 Email (SMTP / Mail Server)
-
-Used by:
-
-- `POST /auth/forgot-password` — sends reset link;
-- `POST /users/{id}/reset-password` (admin) — sends temporary password;
-- background notifications — aging inventory, abnormal spare-part consumption, important account events.
-
-Configured by Admin via `/api/v1/system/configuration` keys `smtp.*`.
-
-### 12.2 File / image upload (Cloudinary — per Report-3 §5.2)
-
-These are **outbound calls from the backend** to Cloudinary, not inbound webhooks. They are wrapped by:
-
-- `POST /api/v1/instruments/{id}/images` — upload, returns stored image URL;
-- `DELETE /api/v1/instruments/{id}/images/{imageId}` — delete;
-- `PATCH /api/v1/instruments/{id}/images/{imageId}` — replace.
-
-The backend persists the returned URL on the instrument record.
-
-> **Note.** Cloudinary is listed only in Report-3 §5.2 — it does not appear in `Diagrams.json`. Confirm the chosen storage service before implementation freezes the API.
-
-### 12.3 Inbound webhooks
-
-None in v1. Report-3 §6.2 and §6.3 list `VnPay Webhook` and `SePay Webhook` as placeholders but these are template residue from another project and are **not** part of PMIMS. They should not be implemented.
-
-## 13. Background jobs
-
-| ID | Job | Endpoint for status (Admin) | Schedule |
+| `GET /api/v1/accounting/employees` | role ∈ {BUSINESS_OWNER,ADMIN} | — | `—` |
+| `GET /api/v1/accounting/entries` | role ∈ {BUSINESS_OWNER,ADMIN} | — | `—` |
+| `POST /api/v1/accounting/entries` | role ∈ {BUSINESS_OWNER,ADMIN} | — | `CashInput` |
+| `GET /api/v1/accounting/orders` | role ∈ {BUSINESS_OWNER,ADMIN} | — | `—` |
+| `POST /api/v1/accounting/orders/{id}/completion` | role ∈ {BUSINESS_OWNER,ADMIN} | — | `DeliveryInput` |
+| `POST /api/v1/accounting/orders/{id}/delivery` | role ∈ {BUSINESS_OWNER,ADMIN} | — | `—` |
+| `POST /api/v1/accounting/orders/{id}/reconcile-history` | role ∈ {BUSINESS_OWNER,ADMIN} | — | `HistoricalOrderInput` |
+| `GET /api/v1/accounting/payroll` | role ∈ {BUSINESS_OWNER,ADMIN} | — | `—` |
+| `POST /api/v1/accounting/payroll` | role ∈ {BUSINESS_OWNER,ADMIN} | — | `PayrollInput` |
+| `GET /api/v1/accounting/reports` | role ∈ {BUSINESS_OWNER,ADMIN} | `from`, `to` | `—` |
+| `POST /api/v1/accounting/salaries` | role ∈ {BUSINESS_OWNER,ADMIN} | — | `SalaryInput` |
+| `GET /api/v1/accounting/sources` | role ∈ {BUSINESS_OWNER,ADMIN} | — | `—` |
+| `POST /api/v1/accounting/sources` | role ∈ {BUSINESS_OWNER,ADMIN} | — | `SourceInput` |
+
+### Addresses
+
+[Controller](../backend/PianoBeauty.API/Controllers/AddressesController.cs)
+
+| Method và path | Quyền attribute | Query | Body |
 |---|---|---|---|
-| JOB-01 | Unlock Expired Locked Accounts | `GET /api/v1/jobs/job-01` | Every 15 minutes |
-| JOB-02 | Clean Up Old Audit Log Entries | `GET /api/v1/jobs/job-02` | Daily at 02:00 (retention default 90 days, batch 5,000) |
-| JOB-03 | Send Inventory Notifications | `GET /api/v1/jobs/job-03` | Scheduled (configurable) |
-| JOB-04 | Check Aging Inventory | `GET /api/v1/jobs/job-04` | Scheduled (configurable) |
+| `GET /api/v1/addresses/reverse` | inventory.read | `latitude`, `longitude` | `—` |
+| `GET /api/v1/addresses/search` | inventory.read | `query` | `—` |
 
-Status endpoint payload (uniform):
+### Auth
 
-```json
-{
-  "id": "JOB-01",
-  "name": "Unlock Expired Locked Accounts",
-  "lastRunAt": "2026-09-26T10:15:00Z",
-  "lastRunStatus": "Success",
-  "lastRunSummary": "3 accounts unlocked",
-  "nextRunAt": "2026-09-26T10:30:00Z"
-}
-```
+[Controller](../backend/PianoBeauty.API/Controllers/AuthController.cs)
 
-## 14. Notification payloads (server → client, e.g. via WebSocket or polling)
+| Method và path | Quyền attribute | Query | Body |
+|---|---|---|---|
+| `POST /api/v1/auth/change-password` | AllowAnonymous | — | `ChangeOwnPasswordDto` |
+| `POST /api/v1/auth/forgot-password` | AllowAnonymous | — | `ForgotPasswordRequestDto` |
+| `POST /api/v1/auth/login` | AllowAnonymous | — | `LoginRequestDto` |
+| `GET /api/v1/auth/me` | AllowAnonymous | — | `—` |
+| `PUT /api/v1/auth/me` | AllowAnonymous | — | `UpdateOwnProfileDto` |
+| `POST /api/v1/auth/reset-password` | AllowAnonymous | — | `ResetPasswordDto` |
 
-```json
-{
-  "type": "InventoryAging",
-  "severity": "Warning",
-  "instrumentId": 1,
-  "message": "MSG13 — instrument has exceeded the configured aging threshold",
-  "createdAt": "2026-09-26T03:00:00Z"
-}
-```
+### Brands
 
-| Type | Trigger |
-|---|---|
-| `InventoryAging` | JOB-04 detects aging inventory. |
-| `AbnormalConsumption` | `POST .../parts` detects variance > tolerance. |
-| `StocktakeDiscrepancy` | Stocktake review identifies variance above threshold. |
-| `AccountLocked` | 5 consecutive failed logins. |
-| `RepairStatusChanged` | Repair-order status transition. |
+[Controller](../backend/PianoBeauty.API/Controllers/BrandsController.cs)
 
-## 15. Cross-cutting concerns
+| Method và path | Quyền attribute | Query | Body |
+|---|---|---|---|
+| `GET /api/v1/brands` | master-data.read | `isActive` | `—` |
+| `POST /api/v1/brands` | master-data.read + master-data.write | — | `CreateBrandDto` |
+| `DELETE /api/v1/brands/{id}` | master-data.read + master-data.write | — | `—` |
+| `GET /api/v1/brands/{id}` | master-data.read | — | `—` |
+| `PUT /api/v1/brands/{id}` | master-data.read + master-data.write | — | `UpdateBrandDto` |
 
-| Concern | Implementation note |
-|---|---|
-| Authentication | JWT bearer tokens validated by middleware. Token expiry enforced per session. |
-| Authorization | Dynamic permission policies via `[PermissionAuthorize("permission.code")]`, resolved from the user's role through `RolePermissions`. |
-| Validation | FluentValidation in the Application layer (per package diagram `Validators`). |
-| Logging | Structured logging with correlation ID per request. |
-| Error handling | Global exception middleware returns the standard error envelope (`MSG01`…`MSG20` codes translated where applicable). |
-| Audit | All write endpoints emit an `ActivityLog` entry; audit search exposed by FE8.3 (`UC-87`, `UC-88`). |
-| Idempotency | `POST` endpoints that create resources accept `Idempotency-Key` header. |
-| Concurrency | Optimistic locking on `Instrument`, `RepairOrder`, `Stocktake` via `updatedAt` / row version. |
+### BusinessInventory
 
-## 16. Versioning and deprecation
+[Controller](../backend/PianoBeauty.API/Controllers/BusinessInventoryController.cs)
 
-- Major version is part of the URL (`/api/v1/...`).
-- Backward-compatible additions do not bump the version.
-- Breaking changes require `/api/v2/...` and a deprecation window of at least one minor release.
+| Method và path | Quyền attribute | Query | Body |
+|---|---|---|---|
+| `GET /api/v1/business-inventory/assessments` | role ∈ {BUSINESS_OWNER,ADMIN,REPAIR_TECHNICIAN} | `repairOrderId`, `instrumentId` | `—` |
+| `POST /api/v1/business-inventory/assessments` | role ∈ {REPAIR_TECHNICIAN,ADMIN,BUSINESS_OWNER} | — | `CreateInstrumentAssessmentDto` |
+| `POST /api/v1/business-inventory/assessments/{id}/review` | role ∈ {BUSINESS_OWNER,ADMIN} | — | `ReviewBusinessInventoryDto` |
+| `GET /api/v1/business-inventory/instrument-groups` | role ∈ {BUSINESS_OWNER,ADMIN,WAREHOUSE_STAFF,REPAIR_TECHNICIAN,SALE_STAFF} | — | `—` |
+| `PUT /api/v1/business-inventory/instrument-groups/{id}/selling-price` | role ∈ {BUSINESS_OWNER,ADMIN} | — | `UpdateSellingPriceDto` |
+| `GET /api/v1/business-inventory/on-site-repair-materials` | role ∈ {BUSINESS_OWNER,ADMIN,REPAIR_TECHNICIAN,WAREHOUSE_STAFF} | — | `—` |
+| `POST /api/v1/business-inventory/orders/{id}/approve-incidents` | role ∈ {BUSINESS_OWNER,ADMIN} | — | `—` |
+| `PUT /api/v1/business-inventory/orders/{id}/prices` | role ∈ {BUSINESS_OWNER,ADMIN} | — | `UpdateOutboundOrderPricesDto` |
+| `GET /api/v1/business-inventory/part-groups` | role ∈ {BUSINESS_OWNER,ADMIN,WAREHOUSE_STAFF,REPAIR_TECHNICIAN} | — | `—` |
+| `GET /api/v1/business-inventory/part-lot-sources` | role ∈ {BUSINESS_OWNER,ADMIN} | — | `—` |
+| `POST /api/v1/business-inventory/part-lots/reconcile` | role ∈ {BUSINESS_OWNER,ADMIN} | — | `ReconcilePartLotDto` |
+| `GET /api/v1/business-inventory/part-recommendations/{id}` | role ∈ {BUSINESS_OWNER,ADMIN,WAREHOUSE_STAFF,REPAIR_TECHNICIAN} | `quantity` | `—` |
+| `GET /api/v1/business-inventory/repair-material-requests` | role ∈ {BUSINESS_OWNER,ADMIN,REPAIR_TECHNICIAN,WAREHOUSE_STAFF} | — | `—` |
+| `GET /api/v1/business-inventory/repair-materials` | role ∈ {BUSINESS_OWNER,ADMIN,REPAIR_TECHNICIAN,WAREHOUSE_STAFF} | `repairOrderId` | `—` |
+| `POST /api/v1/business-inventory/repair-materials/{id}/usage` | role ∈ {REPAIR_TECHNICIAN,ADMIN} | — | `UpdateMaterialUsageDto` |
+| `POST /api/v1/business-inventory/repair-orders/{repairOrderId}/review-unrepairable` | role ∈ {BUSINESS_OWNER,ADMIN} | — | `ReviewBusinessInventoryDto` |
+| `POST /api/v1/business-inventory/repairs/{id}/issue-materials` | role ∈ {WAREHOUSE_STAFF,ADMIN,REPAIR_TECHNICIAN,BUSINESS_OWNER} | — | `IssueRepairMaterialsDto` |
+| `GET /api/v1/business-inventory/repairs/{id}/review` | role ∈ {BUSINESS_OWNER,ADMIN,REPAIR_TECHNICIAN} | — | `—` |
+| `GET /api/v1/business-inventory/returns` | role ∈ {BUSINESS_OWNER,ADMIN,WAREHOUSE_STAFF,REPAIR_TECHNICIAN} | — | `—` |
+| `POST /api/v1/business-inventory/returns` | role ∈ {BUSINESS_OWNER,ADMIN} | — | `CreateCustomerReturnDto` |
+| `POST /api/v1/business-inventory/returns/{id}/inspect` | role ∈ {REPAIR_TECHNICIAN,ADMIN} | — | `InspectCustomerReturnDto` |
+| `POST /api/v1/business-inventory/returns/{id}/receive` | role ∈ {WAREHOUSE_STAFF,ADMIN} | — | `ReceiveCustomerReturnDto` |
+| `GET /api/v1/business-inventory/spare-part-issues` | role ∈ {BUSINESS_OWNER,ADMIN,REPAIR_TECHNICIAN,WAREHOUSE_STAFF} | — | `—` |
+| `GET /api/v1/business-inventory/stocktakes` | role ∈ {BUSINESS_OWNER,ADMIN,WAREHOUSE_STAFF} | — | `—` |
+| `POST /api/v1/business-inventory/stocktakes` | role ∈ {BUSINESS_OWNER,ADMIN} | — | `CreateStocktakeDto` |
+| `POST /api/v1/business-inventory/stocktakes/{id}/review` | role ∈ {BUSINESS_OWNER,ADMIN} | — | `ReviewBusinessInventoryDto` |
+| `POST /api/v1/business-inventory/stocktakes/{id}/submit` | role ∈ {WAREHOUSE_STAFF,ADMIN} | — | `StocktakeCountDto[]` |
+
+### DispatchOrders
+
+[Controller](../backend/PianoBeauty.API/Controllers/DispatchOrdersController.cs)
+
+| Method và path | Quyền attribute | Query | Body |
+|---|---|---|---|
+| `GET /api/v1/dispatch-orders` | role ∈ {BUSINESS_OWNER,ADMIN,WAREHOUSE_STAFF,REPAIR_TECHNICIAN,SALE_STAFF} | — | `—` |
+| `PUT /api/v1/dispatch-orders/{id}` | role ∈ {BUSINESS_OWNER,ADMIN,WAREHOUSE_STAFF,REPAIR_TECHNICIAN,SALE_STAFF} | — | `UpdateDispatchOrderDto` |
+| `POST /api/v1/dispatch-orders/{id}/assign-return` | role ∈ {BUSINESS_OWNER,ADMIN,WAREHOUSE_STAFF,REPAIR_TECHNICIAN,SALE_STAFF} + role ∈ {BUSINESS_OWNER,ADMIN} | — | `AssignDispatchReturnDto` |
+| `GET /api/v1/dispatch-orders/{id}/invoice-export` | role ∈ {BUSINESS_OWNER,ADMIN,WAREHOUSE_STAFF,REPAIR_TECHNICIAN,SALE_STAFF} | `includeSellerDetails` | `—` |
+| `POST /api/v1/dispatch-orders/{id}/onsite-liquidation` | role ∈ {BUSINESS_OWNER,ADMIN,WAREHOUSE_STAFF,REPAIR_TECHNICIAN,SALE_STAFF} + role ∈ {REPAIR_TECHNICIAN} | — | `StoreOnSiteFailureDto` |
+| `POST /api/v1/dispatch-orders/{id}/return-arrived` | role ∈ {BUSINESS_OWNER,ADMIN,WAREHOUSE_STAFF,REPAIR_TECHNICIAN,SALE_STAFF} + role ∈ {SALE_STAFF} | — | `ConfirmDispatchReturnArrivalDto` |
+| `GET /api/v1/dispatch-orders/{id}/return-tasks` | role ∈ {BUSINESS_OWNER,ADMIN,WAREHOUSE_STAFF,REPAIR_TECHNICIAN,SALE_STAFF} + role ∈ {BUSINESS_OWNER,ADMIN,WAREHOUSE_STAFF} | — | `—` |
+| `POST /api/v1/dispatch-orders/{id}/store-return` | role ∈ {BUSINESS_OWNER,ADMIN,WAREHOUSE_STAFF,REPAIR_TECHNICIAN,SALE_STAFF} + role ∈ {WAREHOUSE_STAFF} | — | `StoreDispatchReturnDto` |
+| `POST /api/v1/dispatch-orders/{id}/warranty` | role ∈ {BUSINESS_OWNER,ADMIN,WAREHOUSE_STAFF,REPAIR_TECHNICIAN,SALE_STAFF} + role ∈ {SALE_STAFF} | — | `CreateDispatchWarrantyDto` |
+| `POST /api/v1/dispatch-orders/{id}/warranty/{requestId}/report` | role ∈ {BUSINESS_OWNER,ADMIN,WAREHOUSE_STAFF,REPAIR_TECHNICIAN,SALE_STAFF} + role ∈ {REPAIR_TECHNICIAN} | — | `ReportDispatchWarrantyDto` |
+
+### Health
+
+| Method và path | Quyền attribute | Query | Body |
+|---|---|---|---|
+| `GET /health` | AllowAnonymous | — | `—` |
+
+### InspectionItems
+
+[Controller](../backend/PianoBeauty.API/Controllers/InspectionItemsController.cs)
+
+| Method và path | Quyền attribute | Query | Body |
+|---|---|---|---|
+| `GET /api/v1/inspection-items` | inspection.read | `inspectionId` | `—` |
+| `POST /api/v1/inspection-items` | inspection.read + inspection.write | — | `CreateInspectionItemDto` |
+| `DELETE /api/v1/inspection-items/{id}` | inspection.read + inspection.write | — | `—` |
+| `GET /api/v1/inspection-items/{id}` | inspection.read | — | `—` |
+| `PUT /api/v1/inspection-items/{id}` | inspection.read + inspection.write | — | `UpdateInspectionItemDto` |
+
+### Inspections
+
+[Controller](../backend/PianoBeauty.API/Controllers/InspectionsController.cs)
+
+| Method và path | Quyền attribute | Query | Body |
+|---|---|---|---|
+| `GET /api/v1/inspections` | inspection.read | `instrumentId`, `inspectorId`, `result` | `—` |
+| `POST /api/v1/inspections` | inspection.read + inspection.write | — | `CreateInspectionDto` |
+| `POST /api/v1/inspections/complete` | inspection.read + inspection.write | — | `CompleteInspectionDto` |
+| `GET /api/v1/inspections/history` | inspection.read | `instrumentId` | `—` |
+| `DELETE /api/v1/inspections/{id}` | inspection.read + inspection.write | — | `—` |
+| `GET /api/v1/inspections/{id}` | inspection.read | — | `—` |
+| `PUT /api/v1/inspections/{id}` | inspection.read + inspection.write | — | `UpdateInspectionDto` |
+
+### InstrumentModels
+
+[Controller](../backend/PianoBeauty.API/Controllers/InstrumentModelsController.cs)
+
+| Method và path | Quyền attribute | Query | Body |
+|---|---|---|---|
+| `GET /api/v1/instrument-models` | master-data.read | `brandId`, `instrumentTypeId`, `isActive` | `—` |
+| `POST /api/v1/instrument-models` | master-data.read + master-data.write | — | `CreateInstrumentModelDto` |
+| `DELETE /api/v1/instrument-models/{id}` | master-data.read + master-data.write | — | `—` |
+| `GET /api/v1/instrument-models/{id}` | master-data.read | — | `—` |
+| `PUT /api/v1/instrument-models/{id}` | master-data.read + master-data.write | — | `UpdateInstrumentModelDto` |
+
+### InstrumentSellingPrices
+
+[Controller](../backend/PianoBeauty.API/Controllers/InstrumentSellingPricesController.cs)
+
+| Method và path | Quyền attribute | Query | Body |
+|---|---|---|---|
+| `GET /api/v1/instrument-selling-prices` | role ∈ {BUSINESS_OWNER,ADMIN} | — | `—` |
+| `PUT /api/v1/instrument-selling-prices` | role ∈ {BUSINESS_OWNER,ADMIN} | — | `PriceInput` |
+| `DELETE /api/v1/instrument-selling-prices/instruments/{instrumentId}` | role ∈ {BUSINESS_OWNER,ADMIN} | — | `—` |
+| `GET /api/v1/instrument-selling-prices/instruments/{instrumentId}` | role ∈ {BUSINESS_OWNER,ADMIN} | — | `—` |
+| `PUT /api/v1/instrument-selling-prices/instruments/{instrumentId}` | role ∈ {BUSINESS_OWNER,ADMIN} | — | `InstrumentPriceInput` |
+
+### InstrumentTypes
+
+[Controller](../backend/PianoBeauty.API/Controllers/InstrumentTypesController.cs)
+
+| Method và path | Quyền attribute | Query | Body |
+|---|---|---|---|
+| `GET /api/v1/instrument-types` | master-data.read | `isActive` | `—` |
+| `POST /api/v1/instrument-types` | master-data.read + master-data.write | — | `CreateInstrumentTypeDto` |
+| `DELETE /api/v1/instrument-types/{id}` | master-data.read + master-data.write | — | `—` |
+| `GET /api/v1/instrument-types/{id}` | master-data.read | — | `—` |
+| `PUT /api/v1/instrument-types/{id}` | master-data.read + master-data.write | — | `UpdateInstrumentTypeDto` |
+
+### Instruments
+
+[Controller](../backend/PianoBeauty.API/Controllers/InstrumentsController.cs)
+
+| Method và path | Quyền attribute | Query | Body |
+|---|---|---|---|
+| `GET /api/v1/instruments` | inventory.read | `typeId`, `brandId`, `modelId`, `status`, `condition`, `locationId`, `locationZone`, `locationAisle`, `search`, `age`, `sortBy`, `sortOrder`, `page`, `pageSize` | `—` |
+| `POST /api/v1/instruments` | inventory.read + inventory.write | — | `CreateInstrumentDto` |
+| `GET /api/v1/instruments/age-options` | inventory.read | — | `—` |
+| `GET /api/v1/instruments/summary` | inventory.read | `typeId`, `brandId`, `modelId`, `locationId`, `search` | `—` |
+| `DELETE /api/v1/instruments/{id}` | inventory.read + inventory.write | — | `—` |
+| `GET /api/v1/instruments/{id}` | inventory.read | — | `—` |
+| `PUT /api/v1/instruments/{id}` | inventory.read + inventory.write | — | `UpdateInstrumentDto` |
+| `GET /api/v1/instruments/{id}/history` | inventory.read | — | `—` |
+| `PATCH /api/v1/instruments/{id}/notes` | inventory.read + inventory.write | — | `UpdateInstrumentNotesDto` |
+| `PATCH /api/v1/instruments/{id}/status` | inventory.read + inventory.write | — | `UpdateInstrumentStatusDto` |
+
+### Inventory
+
+[Controller](../backend/PianoBeauty.API/Controllers/InventoryController.cs)
+
+| Method và path | Quyền attribute | Query | Body |
+|---|---|---|---|
+| `GET /api/v1/inventory/adjustments` | inventory.read | `instrumentId`, `adjustmentType`, `status`, `from`, `to`, `page`, `pageSize` | `—` |
+| `POST /api/v1/inventory/adjustments` | inventory.read + inventory.write | — | `CreateStockAdjustmentDto` |
+| `GET /api/v1/inventory/adjustments/{id}` | inventory.read | — | `—` |
+| `POST /api/v1/inventory/adjustments/{id}/approve` | inventory.read + inventory.adjustment.approve | — | `—` |
+| `POST /api/v1/inventory/adjustments/{id}/reject` | inventory.read + inventory.adjustment.approve | — | `RejectStockAdjustmentDto` |
+| `POST /api/v1/inventory/outbound` | inventory.read + inventory.write | — | `CreateOutboundTransactionDto` |
+| `POST /api/v1/inventory/smart-arrangement/apply` | inventory.read + inventory.write | — | `ApplySmartArrangementDto` |
+| `GET /api/v1/inventory/smart-arrangement/preview` | inventory.read | — | `—` |
+| `GET /api/v1/inventory/transactions` | inventory.read | `instrumentId`, `type`, `from`, `to`, `performedBy`, `page`, `pageSize` | `—` |
+| `POST /api/v1/inventory/transfer` | inventory.read + inventory.write | — | `TransferInventoryDto` |
+
+### InventoryAuditTasks
+
+[Controller](../backend/PianoBeauty.API/Controllers/InventoryAuditTasksController.cs)
+
+| Method và path | Quyền attribute | Query | Body |
+|---|---|---|---|
+| `GET /api/v1/inventory-audit-tasks` | JWT | — | `—` |
+| `POST /api/v1/inventory-audit-tasks` | JWT | — | `object` |
+| `POST /api/v1/inventory-audit-tasks/import` | JWT | — | `InventoryAuditLegacyDataDto` |
+| `DELETE /api/v1/inventory-audit-tasks/{taskId}` | JWT | — | `—` |
+| `PATCH /api/v1/inventory-audit-tasks/{taskId}` | JWT | — | `object` |
+| `POST /api/v1/inventory-audit-tasks/{taskId}/extension-request` | JWT | — | `object` |
+| `POST /api/v1/inventory-audit-tasks/{taskId}/extension-request/reject` | JWT | — | `—` |
+| `GET /api/v1/inventory-audit-tasks/{taskId}/items/{itemKey}/history` | JWT | — | `—` |
+| `POST /api/v1/inventory-audit-tasks/{taskId}/report` | JWT | — | `object` |
+
+### InvoiceReceiving
+
+[Controller](../backend/PianoBeauty.API/Controllers/InvoiceReceivingController.cs)
+
+| Method và path | Quyền attribute | Query | Body |
+|---|---|---|---|
+| `POST /api/v1/receiving/records/finalize-invoice` | inventory.read + inventory.write | — | `FinalizeInvoiceDto` |
+| `POST /api/v1/receiving/records/finalize-invoice/{recordId}/recover-deduction` | inventory.read + inventory.write | — | `—` |
+
+### Invoices
+
+[Controller](../backend/PianoBeauty.API/Controllers/InvoicesController.cs)
+
+| Method và path | Quyền attribute | Query | Body |
+|---|---|---|---|
+| `GET /api/v1/invoices` | JWT | `contractNo` | `—` |
+| `POST /api/v1/invoices` | JWT | — | `CommercialInvoiceDto` |
+| `GET /api/v1/invoices/by-contract/{contractNo}` | JWT | — | `—` |
+| `GET /api/v1/invoices/exchange-rate` | JWT | `baseCur`, `targetCur`, `date` | `—` |
+| `DELETE /api/v1/invoices/{id}` | JWT | — | `—` |
+| `GET /api/v1/invoices/{id}` | JWT | — | `—` |
+| `PUT /api/v1/invoices/{id}` | JWT | — | `UpdateInvoiceDto` |
+| `GET /api/v1/invoices/{id}/original-file` | JWT | — | `—` |
+| `POST /api/v1/invoices/{id}/original-file` | JWT | — | `multipart object` |
+| `PUT /api/v1/invoices/{id}/payment-note` | JWT | — | `UpdatePaymentNoteDto` |
+| `PUT /api/v1/invoices/{id}/status` | JWT | — | `UpdateInvoiceStatusDto` |
+
+### OrderHandovers
+
+[Controller](../backend/PianoBeauty.API/Controllers/OrderHandoversController.cs)
+
+| Method và path | Quyền attribute | Query | Body |
+|---|---|---|---|
+| `GET /api/v1/order-handovers` | inventory.read | `status`, `search` | `—` |
+| `POST /api/v1/order-handovers` | inventory.read | `selectionSession` | `CreateOrderHandoverDto` |
+| `DELETE /api/v1/order-handovers/selection/{session}` | inventory.read | — | `—` |
+| `POST /api/v1/order-handovers/selection/{session}` | inventory.read | — | `—` |
+| `DELETE /api/v1/order-handovers/selection/{session}/{instrumentId}` | inventory.read | — | `—` |
+| `PUT /api/v1/order-handovers/selection/{session}/{instrumentId}` | inventory.read | — | `—` |
+| `GET /api/v1/order-handovers/{id}` | inventory.read | — | `—` |
+| `PUT /api/v1/order-handovers/{id}` | inventory.read | — | `UpdateOrderHandoverDto` |
+| `POST /api/v1/order-handovers/{id}/cancel` | inventory.read | — | `CancelHandoverRequest` |
+| `POST /api/v1/order-handovers/{id}/finalize` | inventory.read + role ∈ {SALE_STAFF} | — | `—` |
+
+### OutboundOrders
+
+[Controller](../backend/PianoBeauty.API/Controllers/OutboundOrdersController.cs)
+
+| Method và path | Quyền attribute | Query | Body |
+|---|---|---|---|
+| `GET /api/v1/outbound-orders` | inventory.read | — | `—` |
+| `POST /api/v1/outbound-orders` | inventory.read + role ∈ {SALE_STAFF,BUSINESS_OWNER,ADMIN,WAREHOUSE_STAFF} | `selectionSession` | `CreateOutboundOrderDto` |
+| `DELETE /api/v1/outbound-orders/selection/{session}` | inventory.read | — | `—` |
+| `POST /api/v1/outbound-orders/selection/{session}` | inventory.read | — | `—` |
+| `DELETE /api/v1/outbound-orders/selection/{session}/{instrumentId}` | inventory.read | — | `—` |
+| `PUT /api/v1/outbound-orders/selection/{session}/{instrumentId}` | inventory.read | — | `—` |
+| `DELETE /api/v1/outbound-orders/{id}` | inventory.read + role ∈ {BUSINESS_OWNER,ADMIN} + inventory.write | — | `—` |
+| `GET /api/v1/outbound-orders/{id}` | inventory.read | — | `—` |
+| `PUT /api/v1/outbound-orders/{id}` | inventory.read + role ∈ {BUSINESS_OWNER,ADMIN,WAREHOUSE_STAFF,REPAIR_TECHNICIAN,SALE_STAFF} | — | `UpdateOutboundOrderDto` |
+| `POST /api/v1/outbound-orders/{id}/cancel-missing` | inventory.read + role ∈ {SALE_STAFF} | — | `CancelMissingRequest` |
+| `POST /api/v1/outbound-orders/{id}/confirm-restock` | inventory.read + role ∈ {WAREHOUSE_STAFF} + inventory.write | — | `—` |
+| `POST /api/v1/outbound-orders/{id}/finalize` | inventory.read + role ∈ {SALE_STAFF} | — | `—` |
+| `POST /api/v1/outbound-orders/{id}/swap` | inventory.read + role ∈ {BUSINESS_OWNER,ADMIN} + inventory.write | — | `SwapOutboundOrderItemDto` |
+
+### PermissionGroups
+
+[Controller](../backend/PianoBeauty.API/Controllers/PermissionGroupsController.cs)
+
+| Method và path | Quyền attribute | Query | Body |
+|---|---|---|---|
+| `GET /api/v1/permission-groups` | permission.manage | — | `—` |
+| `POST /api/v1/permission-groups` | permission.manage | — | `PermissionGroupRequest` |
+| `DELETE /api/v1/permission-groups/{id}` | permission.manage | — | `—` |
+| `PUT /api/v1/permission-groups/{id}` | permission.manage | — | `PermissionGroupRequest` |
+
+### Permissions
+
+[Controller](../backend/PianoBeauty.API/Controllers/PermissionsController.cs)
+
+| Method và path | Quyền attribute | Query | Body |
+|---|---|---|---|
+| `GET /api/v1/permissions` | permission.manage | — | `—` |
+| `POST /api/v1/permissions` | permission.manage | — | `CreatePermissionDto` |
+| `PATCH /api/v1/permissions/groups/{groupCode}` | permission.manage | — | `AssignPermissionGroupDto` |
+| `DELETE /api/v1/permissions/{id}` | permission.manage | — | `—` |
+| `GET /api/v1/permissions/{id}` | permission.manage | — | `—` |
+| `PUT /api/v1/permissions/{id}` | permission.manage | — | `UpdatePermissionDto` |
+
+### Receiving
+
+[Controller](../backend/PianoBeauty.API/Controllers/ReceivingController.cs)
+
+| Method và path | Quyền attribute | Query | Body |
+|---|---|---|---|
+| `GET /api/v1/receiving/records` | inventory.read | `supplierId`, `status`, `search`, `page`, `pageSize` | `—` |
+| `POST /api/v1/receiving/records` | inventory.read + inventory.write | — | `CreateReceivingRecordDto` |
+| `GET /api/v1/receiving/records/details` | inventory.read | `ids` | `—` |
+| `DELETE /api/v1/receiving/records/{id}` | inventory.read + inventory.write | — | `—` |
+| `GET /api/v1/receiving/records/{id}` | inventory.read | — | `—` |
+| `POST /api/v1/receiving/records/{id}/complete` | inventory.read + inventory.write | — | `—` |
+| `POST /api/v1/receiving/records/{id}/confirm-spare-parts` | inventory.read + inventory.write | — | `—` |
+| `POST /api/v1/receiving/records/{id}/discrepancy` | inventory.read + inventory.write | — | `ReportReceivingDiscrepancyDto` |
+| `POST /api/v1/receiving/records/{id}/inspect` | inventory.read + inventory.write | — | `InspectReceivingRecordDto` |
+| `POST /api/v1/receiving/records/{id}/instruments` | inventory.read + inventory.write | — | `AddReceivingInstrumentDto` |
+| `POST /api/v1/receiving/records/{id}/quantity-discrepancy` | inventory.read + inventory.write | — | `CreateQuantityDiscrepancyDto` |
+| `POST /api/v1/receiving/records/{id}/quantity-entries` | inventory.read + inventory.write | — | `AddReceivingQuantityEntryDto` |
+| `DELETE /api/v1/receiving/records/{id}/quantity-entries/{entryId}` | inventory.read + inventory.write | — | `—` |
+| `PUT /api/v1/receiving/records/{id}/quantity-entries/{entryId}` | inventory.read + inventory.write | — | `UpdateReceivingQuantityEntryDto` |
+| `PATCH /api/v1/receiving/records/{id}/technician` | inventory.read + inventory.write | — | `AssignReceivingTechnicianDto` |
+| `POST /api/v1/receiving/records/{id}/validate-serials` | inventory.read | — | `ValidateReceivingSerialsDto` |
+
+### RepairCosts
+
+[Controller](../backend/PianoBeauty.API/Controllers/RepairCostsController.cs)
+
+| Method và path | Quyền attribute | Query | Body |
+|---|---|---|---|
+| `GET /api/v1/repair-costs/instruments/{instrumentId}` | repair.read | — | `—` |
+| `GET /api/v1/repair-costs/repair-orders/{repairOrderId}` | repair.read | — | `—` |
+
+### RepairDetails
+
+[Controller](../backend/PianoBeauty.API/Controllers/RepairDetailsController.cs)
+
+| Method và path | Quyền attribute | Query | Body |
+|---|---|---|---|
+| `GET /api/v1/repair-details` | repair.read | `repairOrderId`, `status` | `—` |
+| `POST /api/v1/repair-details` | repair.read + repair.write | — | `CreateRepairDetailDto` |
+| `DELETE /api/v1/repair-details/{id}` | repair.read + repair.write | — | `—` |
+| `GET /api/v1/repair-details/{id}` | repair.read | — | `—` |
+| `PUT /api/v1/repair-details/{id}` | repair.read + repair.write | — | `UpdateRepairDetailDto` |
+
+### RepairOrders
+
+[Controller](../backend/PianoBeauty.API/Controllers/RepairOrdersController.cs)
+
+| Method và path | Quyền attribute | Query | Body |
+|---|---|---|---|
+| `GET /api/v1/repair-orders` | repair.read | `instrumentId`, `technicianId`, `status` | `—` |
+| `POST /api/v1/repair-orders` | repair.read + repair.write | — | `CreateRepairOrderDto` |
+| `POST /api/v1/repair-orders/assignments` | repair.read + role ∈ {BUSINESS_OWNER} + repair.write | — | `RepairAssignmentDto` |
+| `POST /api/v1/repair-orders/assignments/{id}/cancel` | repair.read + role ∈ {BUSINESS_OWNER} + repair.write | — | `CancelAssignmentInput` |
+| `GET /api/v1/repair-orders/assignments/{id}/history` | repair.read + role ∈ {BUSINESS_OWNER,ADMIN} | — | `—` |
+| `POST /api/v1/repair-orders/assignments/{id}/overdue-request` | repair.read + role ∈ {REPAIR_TECHNICIAN} + repair.write | — | `RepairOverdueRequestDto` |
+| `POST /api/v1/repair-orders/assignments/{id}/overdue-resolution` | repair.read + role ∈ {BUSINESS_OWNER} + repair.write | — | `ResolveRepairOverdueDto` |
+| `DELETE /api/v1/repair-orders/{id}` | repair.read + repair.write | — | `—` |
+| `GET /api/v1/repair-orders/{id}` | repair.read | — | `—` |
+| `PUT /api/v1/repair-orders/{id}` | repair.read + repair.write | — | `UpdateRepairOrderDto` |
+| `POST /api/v1/repair-orders/{id}/complete` | repair.read + repair.complete | — | `CompleteRepairDto` |
+| `GET /api/v1/repair-orders/{id}/history` | repair.read + role ∈ {BUSINESS_OWNER,ADMIN} | — | `—` |
+| `POST /api/v1/repair-orders/{id}/repairable-report` | repair.read + role ∈ {REPAIR_TECHNICIAN,BUSINESS_OWNER,ADMIN} + repair.write | — | `RepairableReportDto` |
+
+### RepairParts
+
+[Controller](../backend/PianoBeauty.API/Controllers/RepairPartsController.cs)
+
+| Method và path | Quyền attribute | Query | Body |
+|---|---|---|---|
+| `GET /api/v1/repair-parts` | repair.read | `repairDetailId`, `repairOrderId`, `instrumentId` | `—` |
+| `POST /api/v1/repair-parts` | repair.read + repair.write | — | `CreateRepairPartDto` |
+| `DELETE /api/v1/repair-parts/{id}` | repair.read + repair.write | — | `—` |
+| `GET /api/v1/repair-parts/{id}` | repair.read | — | `—` |
+| `PUT /api/v1/repair-parts/{id}` | repair.read + repair.write | — | `UpdateRepairPartDto` |
+
+### Reports
+
+[Controller](../backend/PianoBeauty.API/Controllers/ReportsController.cs)
+
+| Method và path | Quyền attribute | Query | Body |
+|---|---|---|---|
+| `GET /api/v1/reports/inventory-summary` | JWT | `from`, `to`, `groupBy` | `—` |
+
+### Roles
+
+[Controller](../backend/PianoBeauty.API/Controllers/RolesController.cs)
+
+| Method và path | Quyền attribute | Query | Body |
+|---|---|---|---|
+| `GET /api/v1/roles` | role.manage | — | `—` |
+| `POST /api/v1/roles` | role.manage | — | `CreateRoleDto` |
+| `DELETE /api/v1/roles/{id}` | role.manage | — | `—` |
+| `GET /api/v1/roles/{id}` | role.manage | — | `—` |
+| `PUT /api/v1/roles/{id}` | role.manage | — | `UpdateRoleDto` |
+| `PATCH /api/v1/roles/{id}/permissions` | role.manage | — | `UpdateRolePermissionsDto` |
+
+### SalesContracts
+
+[Controller](../backend/PianoBeauty.API/Controllers/SalesContractsController.cs)
+
+| Method và path | Quyền attribute | Query | Body |
+|---|---|---|---|
+| `GET /api/v1/sales-contracts` | sales-contract.read | — | `—` |
+| `POST /api/v1/sales-contracts` | sales-contract.read + sales-contract.manage | — | `SalesContractDto` |
+| `DELETE /api/v1/sales-contracts/test-data/workflow` | sales-contract.read + sales-contract.manage | — | `—` |
+| `POST /api/v1/sales-contracts/validate-serials` | sales-contract.read + sales-contract.manage | — | `ContractSerialLine[]` |
+| `DELETE /api/v1/sales-contracts/{id}` | sales-contract.read + sales-contract.manage | — | `—` |
+| `GET /api/v1/sales-contracts/{id}` | sales-contract.read | — | `—` |
+| `GET /api/v1/sales-contracts/{id}/original-pdf` | sales-contract.read | — | `—` |
+| `POST /api/v1/sales-contracts/{id}/original-pdf` | sales-contract.read + sales-contract.manage | — | `multipart object` |
+| `PUT /api/v1/sales-contracts/{id}/status` | sales-contract.read + sales-contract.manage | — | `StatusUpdateRequest` |
+
+### SparePartNotes
+
+[Controller](../backend/PianoBeauty.API/Controllers/SparePartNotesController.cs)
+
+| Method và path | Quyền attribute | Query | Body |
+|---|---|---|---|
+| `GET /api/v1/spare-part-notes` | spare-part-note.manage | `status` | `—` |
+| `POST /api/v1/spare-part-notes` | spare-part-note.manage | — | `CreateSparePartNoteDto` |
+| `DELETE /api/v1/spare-part-notes/{id}` | spare-part-note.manage | — | `—` |
+| `GET /api/v1/spare-part-notes/{id}` | spare-part-note.manage | — | `—` |
+| `PUT /api/v1/spare-part-notes/{id}` | spare-part-note.manage | — | `UpdateSparePartNoteDto` |
+
+### SparePartPurchases
+
+[Controller](../backend/PianoBeauty.API/Controllers/SparePartPurchasesController.cs)
+
+| Method và path | Quyền attribute | Query | Body |
+|---|---|---|---|
+| `GET /api/v1/spare-part-purchases` | role ∈ {BUSINESS_OWNER} | `receiptId` | `—` |
+| `POST /api/v1/spare-part-purchases` | role ∈ {BUSINESS_OWNER} | — | `PurchaseInput` |
+| `GET /api/v1/spare-part-purchases/count` | role ∈ {BUSINESS_OWNER} | — | `—` |
+| `GET /api/v1/spare-part-purchases/lots` | role ∈ {BUSINESS_OWNER} | — | `—` |
+
+### SpareParts
+
+[Controller](../backend/PianoBeauty.API/Controllers/SparePartsController.cs)
+
+| Method và path | Quyền attribute | Query | Body |
+|---|---|---|---|
+| `GET /api/v1/spare-parts` | master-data.read | `search`, `category`, `belowThreshold` | `—` |
+| `POST /api/v1/spare-parts` | master-data.read + master-data.write | — | `CreateSparePartDto` |
+| `DELETE /api/v1/spare-parts/{id}` | master-data.read + master-data.write | — | `—` |
+| `GET /api/v1/spare-parts/{id}` | master-data.read | — | `—` |
+| `PUT /api/v1/spare-parts/{id}` | master-data.read + master-data.write | — | `UpdateSparePartDto` |
+
+### Suppliers
+
+[Controller](../backend/PianoBeauty.API/Controllers/SuppliersController.cs)
+
+| Method và path | Quyền attribute | Query | Body |
+|---|---|---|---|
+| `GET /api/v1/suppliers` | master-data.read | `status`, `search` | `—` |
+| `POST /api/v1/suppliers` | master-data.read + master-data.write | — | `CreateSupplierDto` |
+| `DELETE /api/v1/suppliers/{id}` | master-data.read + master-data.write | — | `—` |
+| `GET /api/v1/suppliers/{id}` | master-data.read | — | `—` |
+| `PUT /api/v1/suppliers/{id}` | master-data.read + master-data.write | — | `UpdateSupplierDto` |
+
+### Users
+
+[Controller](../backend/PianoBeauty.API/Controllers/UsersController.cs)
+
+| Method và path | Quyền attribute | Query | Body |
+|---|---|---|---|
+| `GET /api/v1/users` | JWT | `status`, `role`, `q`, `page`, `pageSize` | `—` |
+| `POST /api/v1/users` | user.manage | — | `CreateUserDto` |
+| `GET /api/v1/users/password-reset-requests` | user.manage | — | `—` |
+| `POST /api/v1/users/password-reset-requests/{id}/approve` | user.manage | — | `—` |
+| `POST /api/v1/users/password-reset-requests/{id}/reject` | user.manage | — | `—` |
+| `DELETE /api/v1/users/{id}` | user.manage | — | `—` |
+| `GET /api/v1/users/{id}` | JWT | — | `—` |
+| `PUT /api/v1/users/{id}` | user.manage | — | `UpdateUserDto` |
+| `POST /api/v1/users/{id}/roles` | user.manage | — | `AssignUserRoleDto` |
+| `POST /api/v1/users/{id}/unlock` | user.manage | — | `—` |
+
+### WarehouseFloorPlan
+
+[Controller](../backend/PianoBeauty.API/Controllers/WarehouseFloorPlanController.cs)
+
+| Method và path | Quyền attribute | Query | Body |
+|---|---|---|---|
+| `GET /api/v1/warehouse-floor-plan` | master-data.read | — | `—` |
+| `PUT /api/v1/warehouse-floor-plan` | master-data.read + master-data.write | — | `WarehouseFloorPlanDocument` |
+
+### WarehouseLocations
+
+[Controller](../backend/PianoBeauty.API/Controllers/WarehouseLocationsController.cs)
+
+| Method và path | Quyền attribute | Query | Body |
+|---|---|---|---|
+| `GET /api/v1/warehouse-locations` | master-data.read | `locationType`, `isActive` | `—` |
+| `POST /api/v1/warehouse-locations` | master-data.read + master-data.write | — | `CreateWarehouseLocationDto` |
+| `POST /api/v1/warehouse-locations/deactivate` | master-data.read + master-data.write | — | `DeactivateLocationsRequest` |
+| `GET /api/v1/warehouse-locations/options` | master-data.read | `locationType`, `warehouseId`, `emptyOnly` | `—` |
+| `DELETE /api/v1/warehouse-locations/test-data/inventory` | master-data.read + master-data.write | — | `—` |
+| `DELETE /api/v1/warehouse-locations/{id}` | master-data.read + master-data.write | — | `—` |
+| `GET /api/v1/warehouse-locations/{id}` | master-data.read | — | `—` |
+| `PUT /api/v1/warehouse-locations/{id}` | master-data.read + master-data.write | — | `UpdateWarehouseLocationDto` |
+| `PUT /api/v1/warehouse-locations/{id}/labels` | master-data.read + master-data.write | — | `UpdateWarehouseLocationLabelsDto` |
+
+### WarehouseTransferTasks
+
+[Controller](../backend/PianoBeauty.API/Controllers/WarehouseTransferTasksController.cs)
+
+| Method và path | Quyền attribute | Query | Body |
+|---|---|---|---|
+| `GET /api/v1/warehouse-transfer-tasks` | JWT | — | `—` |
+| `POST /api/v1/warehouse-transfer-tasks` | JWT | — | `Assignment` |
+| `POST /api/v1/warehouse-transfer-tasks/arrangement` | JWT | — | `ArrangementAssignment` |
+| `GET /api/v1/warehouse-transfer-tasks/arrangement/options` | JWT | — | `—` |
+| `POST /api/v1/warehouse-transfer-tasks/{taskId}/cancel` | JWT | — | `—` |
+| `POST /api/v1/warehouse-transfer-tasks/{taskId}/complete` | JWT | — | `Completion` |
+
+### Warehouses
+
+[Controller](../backend/PianoBeauty.API/Controllers/WarehousesController.cs)
+
+| Method và path | Quyền attribute | Query | Body |
+|---|---|---|---|
+| `GET /api/v1/warehouses` | master-data.read | `status` | `—` |
+| `POST /api/v1/warehouses` | master-data.read + master-data.write | — | `CreateWarehouseDto` |
+| `DELETE /api/v1/warehouses/{id}` | master-data.read + master-data.write | — | `—` |
+| `GET /api/v1/warehouses/{id}` | master-data.read | — | `—` |
+| `PUT /api/v1/warehouses/{id}` | master-data.read + master-data.write | — | `UpdateWarehouseDto` |
+
+## Schema request
+
+Các bảng sau phản ánh request body và các schema tham chiếu. Required theo OpenAPI chưa thay thế kiểm tra FluentValidation và handler. Kiểu JsonObject hoặc chuỗi chứa JSON cần theo nghiệp vụ tương ứng. Response động phải đối chiếu controller/repository và test của luồng.
+
+### UpdateInvoiceStatusDto
+
+`PianoBeauty.API.Controllers.InvoicesController.UpdateInvoiceStatusDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `status` | `string nullable` | — |
+| `contractStatus` | `string nullable` | — |
+
+### UpdatePaymentNoteDto
+
+`PianoBeauty.API.Controllers.InvoicesController.UpdatePaymentNoteDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `paymentNoteJson` | `string nullable` | — |
+
+### CancelHandoverRequest
+
+`PianoBeauty.API.Controllers.OrderHandoversController.CancelHandoverRequest`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `reason` | `string nullable` | — |
+
+### CancelMissingRequest
+
+`PianoBeauty.API.Controllers.OutboundOrdersController.CancelMissingRequest`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `reason` | `string nullable` | — |
+
+### CancelAssignmentInput
+
+`PianoBeauty.API.Controllers.RepairOrdersController.CancelAssignmentInput`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `repairOrderId` | `integer (int64) nullable` | — |
+| `reason` | `string nullable` | — |
+
+### StatusUpdateRequest
+
+`PianoBeauty.API.Controllers.StatusUpdateRequest`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `status` | `string nullable` | — |
+| `shortageNotes` | `string nullable` | — |
+| `totalAmount` | `number (double) nullable` | — |
+| `totalUnits` | `integer (int32) nullable` | — |
+
+### CashInput
+
+`PianoBeauty.Application.Features.Accounting.CashInput`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `requestKey` | `string nullable` | — |
+| `moneySourceId` | `integer (int64)` | — |
+| `direction` | `string nullable` | — |
+| `category` | `string nullable` | — |
+| `amount` | `number (double)` | — |
+| `occurredAt` | `string (date-time)` | — |
+| `outboundOrderId` | `integer (int64) nullable` | — |
+| `payrollEntryId` | `integer (int64) nullable` | — |
+| `salesChannel` | `string nullable` | — |
+| `notes` | `string nullable` | — |
+
+### DeliveryInput
+
+`PianoBeauty.Application.Features.Accounting.DeliveryInput`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `complete` | `boolean` | — |
+
+### HistoricalOrderInput
+
+`PianoBeauty.Application.Features.Accounting.HistoricalOrderInput`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `salesChannel` | `string nullable` | — |
+| `deliveredAt` | `string (date-time)` | — |
+| `items` | `HistoricalPriceLine[] nullable` | — |
+
+### PayrollInput
+
+`PianoBeauty.Application.Features.Accounting.PayrollInput`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `year` | `integer (int32)` | — |
+| `month` | `integer (int32)` | — |
+
+### SalaryInput
+
+`PianoBeauty.Application.Features.Accounting.SalaryInput`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `userId` | `integer (int64)` | — |
+| `amount` | `number (double)` | — |
+| `effectiveFrom` | `string (date-time)` | — |
+
+### SourceInput
+
+`PianoBeauty.Application.Features.Accounting.SourceInput`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `name` | `string nullable` | — |
+| `type` | `string nullable` | — |
+
+### ChangeOwnPasswordDto
+
+`PianoBeauty.Application.Features.Authentication.Commands.ChangeOwnPasswordDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `currentPassword` | `string nullable` | — |
+| `newPassword` | `string nullable` | — |
+
+### ResetPasswordDto
+
+`PianoBeauty.Application.Features.Authentication.Commands.ResetPasswordDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `token` | `string nullable` | — |
+| `newPassword` | `string nullable` | — |
+
+### UpdateOwnProfileDto
+
+`PianoBeauty.Application.Features.Authentication.Commands.UpdateOwnProfileDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `username` | `string nullable` | — |
+| `email` | `string nullable` | — |
+| `fullName` | `string nullable` | — |
+| `phone` | `string nullable` | — |
+
+### ForgotPasswordRequestDto
+
+`PianoBeauty.Application.Features.Authentication.DTOs.ForgotPasswordRequestDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `email` | `string nullable` | — |
+
+### LoginRequestDto
+
+`PianoBeauty.Application.Features.Authentication.DTOs.LoginRequestDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `email` | `string nullable` | — |
+| `password` | `string nullable` | — |
+
+### CreateBrandDto
+
+`PianoBeauty.Application.Features.Brands.DTOs.CreateBrandDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `brandName` | `string nullable` | — |
+| `description` | `string nullable` | — |
+
+### UpdateBrandDto
+
+`PianoBeauty.Application.Features.Brands.DTOs.UpdateBrandDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `brandName` | `string nullable` | — |
+| `description` | `string nullable` | — |
+| `isActive` | `boolean` | — |
+
+### CompleteInspectionDto
+
+`PianoBeauty.Application.Features.Inspections.DTOs.CompleteInspectionDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `instrumentId` | `integer (int64)` | — |
+| `inspectorId` | `integer (int64)` | — |
+| `inspectionType` | `string nullable` | — |
+| `result` | `string nullable` | — |
+| `inspectionDate` | `string (date-time)` | — |
+| `notes` | `string nullable` | — |
+| `items` | `CompleteInspectionItemDto[] nullable` | — |
+
+### CreateInspectionDto
+
+`PianoBeauty.Application.Features.Inspections.DTOs.CreateInspectionDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `instrumentId` | `integer (int64)` | — |
+| `inspectorId` | `integer (int64)` | — |
+| `inspectionType` | `string nullable` | — |
+| `result` | `string nullable` | — |
+| `inspectionDate` | `string (date-time)` | — |
+| `notes` | `string nullable` | — |
+
+### CreateInspectionItemDto
+
+`PianoBeauty.Application.Features.Inspections.DTOs.CreateInspectionItemDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `inspectionId` | `integer (int64)` | — |
+| `criterion` | `string nullable` | — |
+| `result` | `string nullable` | — |
+| `notes` | `string nullable` | — |
+
+### UpdateInspectionDto
+
+`PianoBeauty.Application.Features.Inspections.DTOs.UpdateInspectionDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `inspectorId` | `integer (int64)` | — |
+| `inspectionType` | `string nullable` | — |
+| `result` | `string nullable` | — |
+| `inspectionDate` | `string (date-time)` | — |
+| `notes` | `string nullable` | — |
+
+### UpdateInspectionItemDto
+
+`PianoBeauty.Application.Features.Inspections.DTOs.UpdateInspectionItemDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `criterion` | `string nullable` | — |
+| `result` | `string nullable` | — |
+| `notes` | `string nullable` | — |
+
+### CreateInstrumentModelDto
+
+`PianoBeauty.Application.Features.InstrumentModels.DTOs.CreateInstrumentModelDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `brandId` | `integer (int64)` | — |
+| `instrumentTypeId` | `integer (int64)` | — |
+| `modelName` | `string nullable` | — |
+| `description` | `string nullable` | — |
+
+### UpdateInstrumentModelDto
+
+`PianoBeauty.Application.Features.InstrumentModels.DTOs.UpdateInstrumentModelDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `brandId` | `integer (int64)` | — |
+| `instrumentTypeId` | `integer (int64)` | — |
+| `modelName` | `string nullable` | — |
+| `description` | `string nullable` | — |
+| `isActive` | `boolean` | — |
+
+### InstrumentPriceInput
+
+`PianoBeauty.Application.Features.InstrumentSellingPrices.InstrumentPriceInput`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `price` | `number (double) nullable` | — |
+
+### PriceInput
+
+`PianoBeauty.Application.Features.InstrumentSellingPrices.PriceInput`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `modelId` | `integer (int64)` | — |
+| `condition` | `string nullable` | — |
+| `price` | `number (double) nullable` | — |
+| `brandId` | `integer (int64) nullable` | — |
+
+### CreateInstrumentTypeDto
+
+`PianoBeauty.Application.Features.InstrumentTypes.DTOs.CreateInstrumentTypeDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `typeName` | `string nullable` | — |
+| `description` | `string nullable` | — |
+
+### UpdateInstrumentTypeDto
+
+`PianoBeauty.Application.Features.InstrumentTypes.DTOs.UpdateInstrumentTypeDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `typeName` | `string nullable` | — |
+| `description` | `string nullable` | — |
+| `isActive` | `boolean` | — |
+
+### CreateInstrumentDto
+
+`PianoBeauty.Application.Features.Instruments.DTOs.CreateInstrumentDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `inventoryNumber` | `string nullable` | — |
+| `instrumentTypeId` | `integer (int64)` | — |
+| `modelId` | `integer (int64)` | — |
+| `serialNumber` | `string nullable` | — |
+| `year` | `integer (int32) nullable` | — |
+| `condition` | `string nullable` | — |
+| `purchasePrice` | `number (double)` | — |
+| `currentCostPrice` | `number (double)` | — |
+| `locationId` | `integer (int64) nullable` | — |
+| `notes` | `string nullable` | — |
+
+### UpdateInstrumentDto
+
+`PianoBeauty.Application.Features.Instruments.DTOs.UpdateInstrumentDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `instrumentTypeId` | `integer (int64)` | — |
+| `modelId` | `integer (int64)` | — |
+| `serialNumber` | `string nullable` | — |
+| `year` | `integer (int32) nullable` | — |
+| `condition` | `string nullable` | — |
+| `purchasePrice` | `number (double)` | — |
+| `currentCostPrice` | `number (double)` | — |
+| `status` | `string nullable` | — |
+| `locationId` | `integer (int64) nullable` | — |
+| `notes` | `string nullable` | — |
+
+### UpdateInstrumentNotesDto
+
+`PianoBeauty.Application.Features.Instruments.DTOs.UpdateInstrumentNotesDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `notes` | `string nullable` | — |
+
+### UpdateInstrumentStatusDto
+
+`PianoBeauty.Application.Features.Instruments.DTOs.UpdateInstrumentStatusDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `status` | `string nullable` | — |
+
+### ApplySmartArrangementDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.ApplySmartArrangementDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `planId` | `string nullable` | — |
+
+### AssignDispatchReturnDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.AssignDispatchReturnDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `revision` | `integer (int32)` | — |
+| `technicianId` | `integer (int64)` | — |
+| `locationId` | `integer (int64)` | — |
+| `items` | `DispatchReturnInspectionDto[] nullable` | — |
+| `warehouseStaffId` | `integer (int64)` | — |
+
+### ConfirmDispatchReturnArrivalDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.ConfirmDispatchReturnArrivalDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `revision` | `integer (int32)` | — |
+
+### CreateCustomerReturnDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.CreateCustomerReturnDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `requestKey` | `string nullable` | — |
+| `outboundOrderItemId` | `integer (int64)` | — |
+| `reason` | `string nullable` | — |
+
+### CreateDispatchWarrantyDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.CreateDispatchWarrantyDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `revision` | `integer (int32)` | — |
+| `instrumentId` | `integer (int64)` | — |
+| `technicianId` | `integer (int64)` | — |
+| `issueDescription` | `string nullable` | — |
+| `instrumentIds` | `integer (int64)[] nullable` | — |
+
+### CreateInstrumentAssessmentDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.CreateInstrumentAssessmentDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `instrumentId` | `integer (int64)` | — |
+| `repairOrderId` | `integer (int64) nullable` | — |
+| `isUnrepairable` | `boolean` | — |
+| `estimatedCost` | `number (double)` | — |
+| `reason` | `string nullable` | — |
+
+### CreateOrderHandoverDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.CreateOrderHandoverDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `handoverCode` | `string nullable` | — |
+| `customerName` | `string nullable` | — |
+| `customerPhone` | `string nullable` | — |
+| `deliveryAddress` | `string nullable` | — |
+| `deliveryInfo` | `OrderHandoverDeliveryInfoDto` | — |
+| `paymentDetails` | `OutboundOrderPaymentDetailsDto` | — |
+| `salesChannel` | `string nullable` | — |
+| `expectedDeliveryDate` | `string (date-time) nullable` | — |
+| `notes` | `string nullable` | — |
+| `items` | `CreateOrderHandoverItemDto[] nullable` | — |
+
+### CreateOutboundOrderDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.CreateOutboundOrderDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `salesChannel` | `string nullable` | — |
+| `isLiquidation` | `boolean` | — |
+| `instrumentIds` | `integer (int64)[] nullable` | — |
+| `referenceDocument` | `string nullable` | — |
+| `assignedTo` | `integer (int64)` | — |
+| `handoverId` | `integer (int64) nullable` | — |
+| `technicianId` | `integer (int64) nullable` | — |
+| `handoverCode` | `string nullable` | — |
+| `customerName` | `string nullable` | — |
+| `customerPhone` | `string nullable` | — |
+| `deliveryAddress` | `string nullable` | — |
+| `deliveryInfo` | `OrderHandoverDeliveryInfoDto` | — |
+| `paymentDetails` | `OutboundOrderPaymentDetailsDto` | — |
+| `expectedDeliveryDate` | `string (date-time) nullable` | — |
+| `notes` | `string nullable` | — |
+| `items` | `CreateOrderHandoverItemDto[] nullable` | — |
+
+### CreateOutboundTransactionDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.CreateOutboundTransactionDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `instrumentIds` | `integer (int64)[] nullable` | — |
+| `referenceDocument` | `string nullable` | — |
+
+### CreateStockAdjustmentDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.CreateStockAdjustmentDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `instrumentId` | `integer (int64)` | — |
+| `adjustmentType` | `string nullable` | — |
+| `quantity` | `integer (int32)` | — |
+| `reason` | `string nullable` | — |
+
+### CreateStocktakeDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.CreateStocktakeDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `title` | `string nullable` | — |
+| `assignedTo` | `integer (int64)` | — |
+| `locationIds` | `integer (int64)[] nullable` | — |
+
+### InspectCustomerReturnDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.InspectCustomerReturnDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `result` | `string nullable` | — |
+
+### InventoryAuditLegacyDataDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.InventoryAuditLegacyDataDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `tasks` | `object[] nullable` | — |
+| `reports` | `object[] nullable` | — |
+
+### IssueRepairMaterialsDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.IssueRepairMaterialsDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `picks` | `RepairMaterialPick[] nullable` | — |
+| `overrideReason` | `string nullable` | — |
+
+### ReceiveCustomerReturnDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.ReceiveCustomerReturnDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `locationId` | `integer (int64)` | — |
+
+### ReconcilePartLotDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.ReconcilePartLotDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `sparePartId` | `integer (int64)` | — |
+| `batchItemId` | `integer (int64)` | — |
+| `containerName` | `string nullable` | — |
+| `quantity` | `integer (int32)` | — |
+| `locationId` | `integer (int64)` | — |
+| `receivedAt` | `string (date-time)` | — |
+
+### RejectStockAdjustmentDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.RejectStockAdjustmentDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `rejectionReason` | `string nullable` | — |
+
+### ReportDispatchWarrantyDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.ReportDispatchWarrantyDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `revision` | `integer (int32)` | — |
+| `result` | `string nullable` | — |
+| `parts` | `DispatchWarrantyPartDto[] nullable` | — |
+
+### ReviewBusinessInventoryDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.ReviewBusinessInventoryDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `approve` | `boolean` | — |
+| `notes` | `string nullable` | — |
+
+### StocktakeCountDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.StocktakeCountDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `stocktakeLineId` | `integer (int64)` | — |
+| `countedQuantity` | `integer (int32)` | — |
+| `isDamaged` | `boolean` | — |
+| `notes` | `string nullable` | — |
+
+### StoreDispatchReturnDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.StoreDispatchReturnDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `revision` | `integer (int32)` | — |
+| `items` | `DispatchReturnInspectionDto[] nullable` | — |
+| `accessories` | `DispatchAccessoryReturnDto[] nullable` | — |
+
+### StoreOnSiteFailureDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.StoreOnSiteFailureDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `revision` | `integer (int32)` | — |
+| `locationId` | `integer (int64)` | — |
+| `accessories` | `DispatchAccessoryReturnDto[] nullable` | — |
+
+### SwapOutboundOrderItemDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.SwapOutboundOrderItemDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `targetItemId` | `integer (int64)` | — |
+| `replacementInstrumentId` | `integer (int64)` | — |
+| `reason` | `string nullable` | — |
+
+### TransferInventoryDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.TransferInventoryDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `instrumentId` | `integer (int64)` | — |
+| `toLocationId` | `integer (int64)` | — |
+| `notes` | `string nullable` | — |
+
+### UpdateDispatchOrderDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.UpdateDispatchOrderDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `revision` | `integer (int32)` | — |
+| `status` | `string nullable` | — |
+| `paymentStatus` | `string nullable` | — |
+| `depositAmount` | `number (double) nullable` | — |
+| `returnLocationId` | `integer (int64) nullable` | — |
+| `returnCondition` | `string nullable` | — |
+| `returnStatus` | `string nullable` | — |
+| `deliveryInfo` | `string nullable` | — |
+| `onSiteRepair` | `string nullable` | — |
+| `directReturn` | `string nullable` | — |
+| `receiveIntoLiquidation` | `boolean` | — |
+| `cancelReturn` | `boolean` | — |
+| `accessoryReturns` | `DispatchAccessoryReturnDto[] nullable` | — |
+| `receiveReturnAccessoriesOnly` | `boolean` | — |
+| `inspectionLocationId` | `integer (int64) nullable` | — |
+| `returnInspectionTechnicianId` | `integer (int64) nullable` | — |
+| `returnInspectionResults` | `DispatchReturnInspectionDto[] nullable` | — |
+| `issueOnSiteParts` | `boolean` | — |
+
+### UpdateMaterialUsageDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.UpdateMaterialUsageDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `usedQuantity` | `integer (int32)` | — |
+
+### UpdateOrderHandoverDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.UpdateOrderHandoverDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `handoverCode` | `string nullable` | — |
+| `customerName` | `string nullable` | — |
+| `customerPhone` | `string nullable` | — |
+| `deliveryAddress` | `string nullable` | — |
+| `deliveryInfo` | `OrderHandoverDeliveryInfoDto` | — |
+| `paymentDetails` | `OutboundOrderPaymentDetailsDto` | — |
+| `salesChannel` | `string nullable` | — |
+| `expectedDeliveryDate` | `string (date-time) nullable` | — |
+| `notes` | `string nullable` | — |
+| `items` | `CreateOrderHandoverItemDto[] nullable` | — |
+
+### UpdateOutboundOrderDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.UpdateOutboundOrderDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `orderCode` | `string nullable` | — |
+| `outboundDate` | `string (date-time) nullable` | — |
+| `expectedDeliveryDate` | `string (date-time) nullable` | — |
+| `status` | `string nullable` | — |
+| `assignedTo` | `integer (int64) nullable` | — |
+| `technicianId` | `integer (int64) nullable` | — |
+| `items` | `UpdateOutboundOrderItemDto[] nullable` | — |
+| `accessoryItems` | `UpdateOutboundAccessoryItemDto[] nullable` | — |
+| `instrumentIds` | `integer (int64)[] nullable` | — |
+| `customerName` | `string nullable` | — |
+| `customerPhone` | `string nullable` | — |
+| `deliveryAddress` | `string nullable` | — |
+| `deliveryInfo` | `OrderHandoverDeliveryInfoDto` | — |
+| `paymentDetails` | `OutboundOrderPaymentDetailsDto` | — |
+| `notes` | `string nullable` | — |
+| `accessories` | `OutboundAccessoryItemDto[] nullable` | — |
+
+### UpdateOutboundOrderPricesDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.UpdateOutboundOrderPricesDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `salesChannel` | `string nullable` | — |
+| `items` | `OutboundOrderPriceLineDto[] nullable` | — |
+
+### UpdateSellingPriceDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.UpdateSellingPriceDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `price` | `number (double)` | — |
+
+### WarehouseFloorPlanDocument
+
+`PianoBeauty.Application.Features.Inventory.DTOs.WarehouseFloorPlanDocument`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `revision` | `string nullable` | — |
+| `width` | `number (double)` | — |
+| `height` | `number (double)` | — |
+| `showGrid` | `boolean` | — |
+| `snapToGrid` | `boolean` | — |
+| `gridSize` | `integer (int32)` | — |
+| `walls` | `FloorWall[] nullable` | — |
+| `tags` | `FloorTag[] nullable` | — |
+| `areas` | `FloorArea[] nullable` | — |
+| `rows` | `FloorRow[] nullable` | — |
+
+### PermissionGroupRequest
+
+`PianoBeauty.Application.Features.PermissionGroups.PermissionGroupRequest`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `groupCode` | `string nullable` | — |
+| `groupName` | `string nullable` | — |
+| `description` | `string nullable` | — |
+
+### AssignPermissionGroupDto
+
+`PianoBeauty.Application.Features.Permissions.Commands.AssignPermissionGroupDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `permissionIds` | `integer (int64)[] nullable` | — |
+
+### CreatePermissionDto
+
+`PianoBeauty.Application.Features.Permissions.DTOs.CreatePermissionDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `permissionCode` | `string nullable` | — |
+| `permissionName` | `string nullable` | — |
+| `description` | `string nullable` | — |
+
+### UpdatePermissionDto
+
+`PianoBeauty.Application.Features.Permissions.DTOs.UpdatePermissionDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `permissionCode` | `string nullable` | — |
+| `permissionName` | `string nullable` | — |
+| `description` | `string nullable` | — |
+
+### AddReceivingInstrumentDto
+
+`PianoBeauty.Application.Features.Receiving.DTOs.AddReceivingInstrumentDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `instrumentTypeId` | `integer (int64)` | — |
+| `modelId` | `integer (int64)` | — |
+| `serialNumber` | `string nullable` | — |
+| `color` | `string nullable` | — |
+| `size` | `string nullable` | — |
+| `condition` | `string nullable` | — |
+| `purchasePrice` | `number (double)` | — |
+| `currentCostPrice` | `number (double)` | — |
+| `notes` | `string nullable` | — |
+| `isRepairable` | `boolean nullable` | — |
+| `locationId` | `integer (int64) nullable` | — |
+| `year` | `integer (int32) nullable` | — |
+| `origin` | `string nullable` | — |
+
+### AddReceivingQuantityEntryDto
+
+`PianoBeauty.Application.Features.Receiving.DTOs.AddReceivingQuantityEntryDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `batchItemId` | `integer (int64) nullable` | — |
+| `instrumentTypeId` | `integer (int64) nullable` | — |
+| `instrumentTypeName` | `string nullable` | — |
+| `modelId` | `integer (int64) nullable` | — |
+| `locationId` | `integer (int64) nullable` | — |
+| `modelName` | `string nullable` | — |
+| `instrumentName` | `string nullable` | — |
+| `containerName` | `string nullable` | — |
+| `quantity` | `integer (int32)` | — |
+| `items` | `ReceivingItemDetailDto[] nullable` | — |
+| `notes` | `string nullable` | — |
+| `receivedAt` | `string (date-time) nullable` | — |
+| `isSparePart` | `boolean nullable` | — |
+| `sparePartId` | `integer (int64) nullable` | — |
+| `partName` | `string nullable` | — |
+| `condition` | `string nullable` | — |
+| `purchaseUnitPrice` | `number (double) nullable` | — |
+
+### AssignReceivingTechnicianDto
+
+`PianoBeauty.Application.Features.Receiving.DTOs.AssignReceivingTechnicianDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `technicianId` | `integer (int64) nullable` | — |
+
+### CommercialInvoiceDto
+
+`PianoBeauty.Application.Features.Receiving.DTOs.CommercialInvoiceDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `invoiceId` | `integer (int64)` | — |
+| `invoiceNo` | `string nullable` | — |
+| `contractNo` | `string nullable` | — |
+| `contractId` | `integer (int64) nullable` | — |
+| `invoiceDate` | `string (date-time) nullable` | — |
+| `sellerName` | `string nullable` | — |
+| `sellerAddress` | `string nullable` | — |
+| `buyerName` | `string nullable` | — |
+| `buyerAddress` | `string nullable` | — |
+| `portOfLoading` | `string nullable` | — |
+| `portOfDischarge` | `string nullable` | — |
+| `totalUnits` | `integer (int32)` | — |
+| `totalAmount` | `number (double)` | — |
+| `currency` | `string nullable` | — |
+| `reconciliationStatus` | `string nullable` | — |
+| `reconciliationSummary` | `string nullable` | — |
+| `status` | `string nullable` | — |
+| `itemsJson` | `string nullable` | — |
+| `paymentNoteJson` | `string nullable` | — |
+| `finalTotalAmount` | `number (double) nullable` | — |
+| `shortageResolution` | `string nullable` | — |
+| `shortageDeductedAmount` | `number (double) nullable` | — |
+| `exchangeRate` | `number (double) nullable` | — |
+| `receivingRecordId` | `integer (int64) nullable` | — |
+| `receivingCode` | `string nullable` | — |
+| `compensationStatus` | `string nullable` | — |
+| `compensationNote` | `string nullable` | — |
+| `receivingRecordJson` | `string nullable` | — |
+| `createdAt` | `string (date-time)` | — |
+| `updatedAt` | `string (date-time)` | — |
+
+### CreateAccessoryDto
+
+`PianoBeauty.Application.Features.Receiving.DTOs.CreateAccessoryDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `accessoryCode` | `string nullable` | — |
+| `accessoryName` | `string nullable` | — |
+| `category` | `string nullable` | — |
+| `brand` | `string nullable` | — |
+| `unit` | `string nullable` | — |
+| `stockQuantity` | `integer (int32)` | — |
+| `purchasePrice` | `number (double)` | — |
+| `unitPrice` | `number (double)` | — |
+| `locationId` | `integer (int64) nullable` | — |
+| `notes` | `string nullable` | — |
+
+### CreateQuantityDiscrepancyDto
+
+`PianoBeauty.Application.Features.Receiving.DTOs.CreateQuantityDiscrepancyDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `notes` | `string nullable` | — |
+
+### CreateReceivingRecordDto
+
+`PianoBeauty.Application.Features.Receiving.DTOs.CreateReceivingRecordDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `supplierId` | `integer (int64) nullable` | — |
+| `batchId` | `integer (int64) nullable` | — |
+| `invoiceNo` | `string nullable` | — |
+| `contractNo` | `string nullable` | — |
+| `notes` | `string nullable` | — |
+| `receivedDate` | `string (date-time) nullable` | — |
+| `assignedTechnicianId` | `integer (int64) nullable` | — |
+| `portOfLoading` | `string nullable` | — |
+| `portOfDischarge` | `string nullable` | — |
+| `containerName` | `string nullable` | — |
+
+### FinalizeInvoiceDto
+
+`PianoBeauty.Application.Features.Receiving.DTOs.FinalizeInvoiceDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `invoiceNo` | `string nullable` | — |
+| `receivedDate` | `string (date-time) nullable` | — |
+| `notes` | `string nullable` | — |
+| `resolution` | `string nullable` | — |
+| `finalTotalAmount` | `number (double)` | — |
+| `exchangeRate` | `number (double)` | — |
+| `shortageDeductedAmount` | `number (double)` | — |
+| `compensationNote` | `string nullable` | — |
+| `extraItemsCount` | `integer (int32)` | — |
+| `pendingCompensationItems` | `object[] nullable` | — |
+| `instruments` | `AddReceivingQuantityEntryDto[] nullable` | — |
+| `accessories` | `CreateAccessoryDto[] nullable` | — |
+| `spareParts` | `CreateSparePartDto[] nullable` | — |
+| `receivedInvoiceLineIndexes` | `integer (int32)[] nullable` | — |
+| `extraPianoSerials` | `string[] nullable` | — |
+
+### InspectReceivingRecordDto
+
+`PianoBeauty.Application.Features.Receiving.DTOs.InspectReceivingRecordDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `result` | `string nullable` | — |
+| `discrepancySummary` | `string nullable` | — |
+| `notes` | `string nullable` | — |
+| `skipBatchCompletion` | `boolean` | — |
+| `skipMaterialisation` | `boolean` | — |
+| `lineResults` | `ReceivingLineInspectionItemDto[] nullable` | — |
+
+### ReportReceivingDiscrepancyDto
+
+`PianoBeauty.Application.Features.Receiving.DTOs.ReportReceivingDiscrepancyDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `receivingInstrumentId` | `integer (int64)` | — |
+| `discrepancyReason` | `string nullable` | — |
+| `notes` | `string nullable` | — |
+
+### SalesContractDto
+
+`PianoBeauty.Application.Features.Receiving.DTOs.SalesContractDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `contractId` | `integer (int64)` | — |
+| `contractNo` | `string nullable` | — |
+| `contractDate` | `string (date-time) nullable` | — |
+| `sellerName` | `string nullable` | — |
+| `sellerAddress` | `string nullable` | — |
+| `sellerPhone` | `string nullable` | — |
+| `sellerFax` | `string nullable` | — |
+| `buyerName` | `string nullable` | — |
+| `buyerAddress` | `string nullable` | — |
+| `buyerPhone` | `string nullable` | — |
+| `buyerTaxCode` | `string nullable` | — |
+| `portOfLoading` | `string nullable` | — |
+| `portOfDischarge` | `string nullable` | — |
+| `termsOfPayment` | `string nullable` | — |
+| `dateOfShipment` | `string nullable` | — |
+| `totalUnits` | `integer (int32)` | — |
+| `totalAmount` | `number (double)` | — |
+| `currency` | `string nullable` | — |
+| `containerInfo` | `string nullable` | — |
+| `status` | `string nullable` | — |
+| `shortageNotes` | `string nullable` | — |
+| `bankDetails` | `string nullable` | — |
+| `itemsJson` | `string nullable` | — |
+| `createdAt` | `string (date-time)` | — |
+| `updatedAt` | `string (date-time)` | — |
+
+### UpdateAccessoryDto
+
+`PianoBeauty.Application.Features.Receiving.DTOs.UpdateAccessoryDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `accessoryCode` | `string nullable` | — |
+| `accessoryName` | `string nullable` | — |
+| `category` | `string nullable` | — |
+| `brand` | `string nullable` | — |
+| `unit` | `string nullable` | — |
+| `stockQuantity` | `integer (int32) nullable` | — |
+| `purchasePrice` | `number (double) nullable` | — |
+| `unitPrice` | `number (double) nullable` | — |
+| `locationId` | `integer (int64) nullable` | — |
+| `notes` | `string nullable` | — |
+
+### UpdateInvoiceDto
+
+`PianoBeauty.Application.Features.Receiving.DTOs.UpdateInvoiceDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `status` | `string nullable` | — |
+| `finalTotalAmount` | `number (double) nullable` | — |
+| `shortageResolution` | `string nullable` | — |
+| `shortageDeductedAmount` | `number (double) nullable` | — |
+| `exchangeRate` | `number (double) nullable` | — |
+| `receivingRecordId` | `integer (int64) nullable` | — |
+| `receivingCode` | `string nullable` | — |
+| `compensationStatus` | `string nullable` | — |
+| `compensationNote` | `string nullable` | — |
+| `receivingRecordJson` | `string nullable` | — |
+| `paymentNoteJson` | `string nullable` | — |
+| `contractStatus` | `string nullable` | — |
+
+### UpdateReceivingQuantityEntryDto
+
+`PianoBeauty.Application.Features.Receiving.DTOs.UpdateReceivingQuantityEntryDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `containerName` | `string nullable` | — |
+| `quantity` | `integer (int32)` | — |
+| `locationId` | `integer (int64) nullable` | — |
+| `notes` | `string nullable` | — |
+| `receivedAt` | `string (date-time) nullable` | — |
+| `items` | `ReceivingItemDetailDto[] nullable` | — |
+| `isSparePart` | `boolean nullable` | — |
+
+### ValidateReceivingSerialsDto
+
+`PianoBeauty.Application.Features.Receiving.DTOs.ValidateReceivingSerialsDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `serialNumbers` | `string[] nullable` | — |
+| `currentEntryId` | `integer (int64) nullable` | — |
+
+### ContractSerialLine
+
+`PianoBeauty.Application.Features.Receiving.Queries.ContractSerialLine`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `lineNo` | `integer (int32)` | — |
+| `serialNo` | `string nullable` | — |
+
+### CompleteRepairDto
+
+`PianoBeauty.Application.Features.Repairs.DTOs.CompleteRepairDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `completionDate` | `string (date-time) nullable` | — |
+| `notes` | `string nullable` | — |
+
+### CreateRepairDetailDto
+
+`PianoBeauty.Application.Features.Repairs.DTOs.CreateRepairDetailDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `repairOrderId` | `integer (int64)` | — |
+| `repairType` | `string nullable` | — |
+| `description` | `string nullable` | — |
+| `notes` | `string nullable` | — |
+
+### CreateRepairOrderDto
+
+`PianoBeauty.Application.Features.Repairs.DTOs.CreateRepairOrderDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `instrumentId` | `integer (int64)` | — |
+| `technicianId` | `integer (int64)` | — |
+| `notes` | `string nullable` | — |
+
+### CreateRepairPartDto
+
+`PianoBeauty.Application.Features.Repairs.DTOs.CreateRepairPartDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `repairDetailId` | `integer (int64)` | — |
+| `sparePartId` | `integer (int64) nullable` | — |
+| `partName` | `string nullable` | — |
+| `quantity` | `number (double)` | — |
+| `unitCost` | `number (double)` | — |
+| `notes` | `string nullable` | — |
+
+### RepairAssignmentDto
+
+`PianoBeauty.Application.Features.Repairs.DTOs.RepairAssignmentDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `instrumentIds` | `integer (int64)[] nullable` | — |
+| `technicianId` | `integer (int64)` | — |
+| `deadline` | `string (date-time)` | — |
+| `notes` | `string nullable` | — |
+
+### RepairOverdueRequestDto
+
+`PianoBeauty.Application.Features.Repairs.DTOs.RepairOverdueRequestDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `reason` | `string nullable` | — |
+
+### RepairableReportDto
+
+`PianoBeauty.Application.Features.Repairs.DTOs.RepairableReportDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `description` | `string nullable` | — |
+| `notes` | `string nullable` | — |
+| `items` | `RepairableReportPartDto[] nullable` | — |
+
+### ResolveRepairOverdueDto
+
+`PianoBeauty.Application.Features.Repairs.DTOs.ResolveRepairOverdueDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `action` | `string nullable` | — |
+| `deadline` | `string (date-time) nullable` | — |
+| `technicianId` | `integer (int64) nullable` | — |
+
+### UpdateRepairDetailDto
+
+`PianoBeauty.Application.Features.Repairs.DTOs.UpdateRepairDetailDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `repairType` | `string nullable` | — |
+| `description` | `string nullable` | — |
+| `status` | `string nullable` | — |
+| `notes` | `string nullable` | — |
+
+### UpdateRepairOrderDto
+
+`PianoBeauty.Application.Features.Repairs.DTOs.UpdateRepairOrderDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `technicianId` | `integer (int64)` | — |
+| `status` | `string nullable` | — |
+| `startDate` | `string (date-time) nullable` | — |
+| `completionDate` | `string (date-time) nullable` | — |
+| `notes` | `string nullable` | — |
+
+### UpdateRepairPartDto
+
+`PianoBeauty.Application.Features.Repairs.DTOs.UpdateRepairPartDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `sparePartId` | `integer (int64) nullable` | — |
+| `partName` | `string nullable` | — |
+| `quantity` | `number (double)` | — |
+| `unitCost` | `number (double)` | — |
+| `notes` | `string nullable` | — |
+
+### CreateRoleDto
+
+`PianoBeauty.Application.Features.Roles.DTOs.CreateRoleDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `roleCode` | `string nullable` | — |
+| `roleName` | `string nullable` | — |
+| `description` | `string nullable` | — |
+
+### UpdateRoleDto
+
+`PianoBeauty.Application.Features.Roles.DTOs.UpdateRoleDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `roleCode` | `string nullable` | — |
+| `roleName` | `string nullable` | — |
+| `description` | `string nullable` | — |
+
+### UpdateRolePermissionsDto
+
+`PianoBeauty.Application.Features.Roles.DTOs.UpdateRolePermissionsDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `permissionIds` | `integer (int64)[] nullable` | — |
+
+### CreateSparePartNoteDto
+
+`PianoBeauty.Application.Features.SparePartNotes.DTOs.CreateSparePartNoteDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `title` | `string nullable` | — |
+| `description` | `string nullable` | — |
+| `preferredSupplierId` | `integer (int64) nullable` | — |
+| `items` | `CreateSparePartNoteItemDto[] nullable` | — |
+
+### UpdateSparePartNoteDto
+
+`PianoBeauty.Application.Features.SparePartNotes.DTOs.UpdateSparePartNoteDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `title` | `string nullable` | — |
+| `description` | `string nullable` | — |
+| `preferredSupplierId` | `integer (int64) nullable` | — |
+| `items` | `CreateSparePartNoteItemDto[] nullable` | — |
+
+### PurchaseInput
+
+`PianoBeauty.Application.Features.SparePartPurchases.PurchaseInput`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `requestId` | `string nullable` | — |
+| `sourceName` | `string nullable` | — |
+| `orderReference` | `string nullable` | — |
+| `receivedAt` | `string (date-time)` | — |
+| `shippingCost` | `number (double)` | — |
+| `notes` | `string nullable` | — |
+| `lines` | `LineInput[] nullable` | — |
+
+### CreateSparePartDto
+
+`PianoBeauty.Application.Features.SpareParts.DTOs.CreateSparePartDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `partCode` | `string nullable` | — |
+| `partName` | `string nullable` | — |
+| `description` | `string nullable` | — |
+| `category` | `string nullable` | — |
+| `unit` | `string nullable` | — |
+| `stockQuantity` | `integer (int32)` | — |
+| `minStockThreshold` | `integer (int32)` | — |
+| `unitPrice` | `number (double)` | — |
+| `locationId` | `integer (int64) nullable` | — |
+
+### UpdateSparePartDto
+
+`PianoBeauty.Application.Features.SpareParts.DTOs.UpdateSparePartDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `partCode` | `string nullable` | — |
+| `partName` | `string nullable` | — |
+| `description` | `string nullable` | — |
+| `category` | `string nullable` | — |
+| `unit` | `string nullable` | — |
+| `minStockThreshold` | `integer (int32) nullable` | — |
+| `unitPrice` | `number (double) nullable` | — |
+| `locationId` | `integer (int64) nullable` | — |
+
+### CreateSupplierDto
+
+`PianoBeauty.Application.Features.Suppliers.DTOs.CreateSupplierDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `supplierCode` | `string nullable` | — |
+| `supplierName` | `string nullable` | — |
+| `phone` | `string nullable` | — |
+| `email` | `string nullable` | — |
+| `address` | `string nullable` | — |
+| `status` | `string nullable` | — |
+
+### UpdateSupplierDto
+
+`PianoBeauty.Application.Features.Suppliers.DTOs.UpdateSupplierDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `supplierCode` | `string nullable` | — |
+| `supplierName` | `string nullable` | — |
+| `phone` | `string nullable` | — |
+| `email` | `string nullable` | — |
+| `address` | `string nullable` | — |
+| `status` | `string nullable` | — |
+
+### AssignUserRoleDto
+
+`PianoBeauty.Application.Features.Users.DTOs.AssignUserRoleDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `roleId` | `integer (int64)` | — |
+
+### CreateUserDto
+
+`PianoBeauty.Application.Features.Users.DTOs.CreateUserDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `username` | `string nullable` | — |
+| `email` | `string nullable` | — |
+| `password` | `string nullable` | — |
+| `fullName` | `string nullable` | — |
+| `phone` | `string nullable` | — |
+| `roleId` | `integer (int64)` | — |
+
+### UpdateUserDto
+
+`PianoBeauty.Application.Features.Users.DTOs.UpdateUserDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `username` | `string nullable` | — |
+| `email` | `string nullable` | — |
+| `fullName` | `string nullable` | — |
+| `phone` | `string nullable` | — |
+| `isActive` | `boolean` | — |
+
+### CreateWarehouseLocationDto
+
+`PianoBeauty.Application.Features.WarehouseLocations.DTOs.CreateWarehouseLocationDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `locationCode` | `string nullable` | — |
+| `locationName` | `string nullable` | — |
+| `description` | `string nullable` | — |
+| `locationType` | `string nullable` | — |
+| `zone` | `string nullable` | — |
+| `aisle` | `string nullable` | — |
+| `rack` | `string nullable` | — |
+| `quantityBox` | `integer (int32) nullable` | — |
+
+### UpdateWarehouseLocationDto
+
+`PianoBeauty.Application.Features.WarehouseLocations.DTOs.UpdateWarehouseLocationDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `locationName` | `string nullable` | — |
+| `description` | `string nullable` | — |
+| `locationType` | `string nullable` | — |
+| `zone` | `string nullable` | — |
+| `aisle` | `string nullable` | — |
+| `rack` | `string nullable` | — |
+| `quantityBox` | `integer (int32) nullable` | — |
+| `isActive` | `boolean` | — |
+
+### UpdateWarehouseLocationLabelsDto
+
+`PianoBeauty.Application.Features.WarehouseLocations.DTOs.UpdateWarehouseLocationLabelsDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `rack` | `string nullable` | — |
+| `locationName` | `string nullable` | — |
+
+### DeactivateLocationsRequest
+
+`PianoBeauty.Application.Features.WarehouseLocations.DeactivateLocationsRequest`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `locationIds` | `integer (int64)[] nullable` | — |
+| `areaName` | `string nullable` | — |
+
+### ArrangementAssignment
+
+`PianoBeauty.Application.Features.WarehouseTransferTasks.ArrangementAssignment`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `requestId` | `string (uuid)` | — |
+| `mode` | `string nullable` | — |
+| `assignedStaffId` | `integer (int64)` | — |
+| `deadline` | `string (date-time)` | — |
+| `moves` | `WarehouseArrangementRequestMove[] nullable` | — |
+
+### Assignment
+
+`PianoBeauty.Application.Features.WarehouseTransferTasks.Assignment`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `instrumentId` | `integer (int64)` | — |
+| `toLocationId` | `integer (int64)` | — |
+| `assignedStaffId` | `integer (int64)` | — |
+| `notes` | `string nullable` | — |
+| `taskId` | `string nullable` | — |
+
+### Completion
+
+`PianoBeauty.Application.Features.WarehouseTransferTasks.Completion`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `notes` | `string nullable` | — |
+
+### CreateWarehouseDto
+
+`PianoBeauty.Application.Features.Warehouses.DTOs.CreateWarehouseDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `warehouseCode` | `string nullable` | — |
+| `warehouseName` | `string nullable` | — |
+| `address` | `string nullable` | — |
+| `status` | `string nullable` | — |
+
+### UpdateWarehouseDto
+
+`PianoBeauty.Application.Features.Warehouses.DTOs.UpdateWarehouseDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `address` | `string nullable` | — |
+| `status` | `string nullable` | — |
+
+### HistoricalPriceLine
+
+`PianoBeauty.Application.Features.Accounting.HistoricalPriceLine`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `outboundOrderItemId` | `integer (int64)` | — |
+| `salePrice` | `number (double)` | — |
+| `costPrice` | `number (double)` | — |
+
+### CompleteInspectionItemDto
+
+`PianoBeauty.Application.Features.Inspections.DTOs.CompleteInspectionItemDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `criterion` | `string nullable` | — |
+| `result` | `string nullable` | — |
+| `notes` | `string nullable` | — |
+
+### DispatchReturnInspectionDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.DispatchReturnInspectionDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `instrumentId` | `integer (int64)` | — |
+| `decision` | `string nullable` | — |
+| `locationId` | `integer (int64)` | — |
+| `notes` | `string nullable` | — |
+
+### CreateOrderHandoverItemDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.CreateOrderHandoverItemDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `instrumentId` | `integer (int64) nullable` | — |
+| `accessoryId` | `integer (int64) nullable` | — |
+| `quantity` | `integer (int32)` | — |
+| `salePrice` | `number (double) nullable` | — |
+| `notes` | `string nullable` | — |
+
+### OrderHandoverDeliveryInfoDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.OrderHandoverDeliveryInfoDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `carrierName` | `string nullable` | — |
+| `recipientName` | `string nullable` | — |
+| `recipientPhone` | `string nullable` | — |
+| `recipientAddress` | `string nullable` | — |
+| `taxOrCccd` | `string nullable` | — |
+| `companyName` | `string nullable` | — |
+| `recipientEmail` | `string nullable` | — |
+| `deliveryNotes` | `string nullable` | — |
+| `latitude` | `number (double) nullable` | — |
+| `longitude` | `number (double) nullable` | — |
+| `geocodedAddress` | `string nullable` | — |
+| `addressDetails` | `string nullable` | — |
+
+### OutboundOrderPaymentDetailsDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.OutboundOrderPaymentDetailsDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `customerBankAccountNumber` | `string nullable` | — |
+| `customerBankName` | `string nullable` | — |
+| `paymentMethod` | `string nullable` | — |
+| `taxRate` | `number (double) nullable` | — |
+| `discountRate` | `number (double) nullable` | — |
+
+### RepairMaterialPick
+
+`PianoBeauty.Domain.Entities.RepairMaterialPick`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `repairPartId` | `integer (int64)` | — |
+| `sparePartLotId` | `integer (int64) nullable` | — |
+| `quantity` | `integer (int32)` | — |
+| `legacySparePartId` | `integer (int64) nullable` | — |
+| `locationId` | `integer (int64) nullable` | — |
+
+### DispatchWarrantyPartDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.DispatchWarrantyPartDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `sparePartId` | `integer (int64)` | — |
+| `quantity` | `integer (int32)` | — |
+
+### DispatchAccessoryReturnDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.DispatchAccessoryReturnDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `orderHandoverItemId` | `integer (int64)` | — |
+| `locationId` | `integer (int64)` | — |
+
+### OutboundAccessoryItemDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.OutboundAccessoryItemDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `accessoryId` | `integer (int64)` | — |
+| `quantity` | `integer (int32)` | — |
+| `salePrice` | `number (double) nullable` | — |
+| `notes` | `string nullable` | — |
+
+### UpdateOutboundAccessoryItemDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.UpdateOutboundAccessoryItemDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `orderHandoverItemId` | `integer (int64)` | — |
+| `status` | `string nullable` | — |
+| `availableQuantity` | `integer (int32) nullable` | — |
+| `notes` | `string nullable` | — |
+
+### UpdateOutboundOrderItemDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.UpdateOutboundOrderItemDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `outboundOrderItemId` | `integer (int64)` | — |
+| `status` | `string nullable` | — |
+| `notes` | `string nullable` | — |
+
+### OutboundOrderPriceLineDto
+
+`PianoBeauty.Application.Features.Inventory.DTOs.OutboundOrderPriceLineDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `outboundOrderItemId` | `integer (int64)` | — |
+| `price` | `number (double)` | — |
+
+### FloorArea
+
+`PianoBeauty.Application.Features.Inventory.DTOs.FloorArea`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `id` | `string nullable` | — |
+| `x` | `number (double)` | — |
+| `y` | `number (double)` | — |
+| `width` | `number (double)` | — |
+| `height` | `number (double)` | — |
+| `points` | `FloorPoint[] nullable` | — |
+| `name` | `string nullable` | — |
+| `category` | `string nullable` | — |
+
+### FloorRow
+
+`PianoBeauty.Application.Features.Inventory.DTOs.FloorRow`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `id` | `string nullable` | — |
+| `x` | `number (double)` | — |
+| `y` | `number (double)` | — |
+| `width` | `number (double)` | — |
+| `height` | `number (double)` | — |
+| `name` | `string nullable` | — |
+| `areaId` | `string nullable` | — |
+| `locationIds` | `integer (int64)[] nullable` | — |
+| `count` | `integer (int32)` | — |
+| `capacity` | `integer (int32)` | — |
+| `sourceType` | `string nullable` | — |
+
+### FloorTag
+
+`PianoBeauty.Application.Features.Inventory.DTOs.FloorTag`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `id` | `string nullable` | — |
+| `kind` | `string nullable` | — |
+| `label` | `string nullable` | — |
+| `x` | `number (double)` | — |
+| `y` | `number (double)` | — |
+
+### FloorWall
+
+`PianoBeauty.Application.Features.Inventory.DTOs.FloorWall`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `id` | `string nullable` | — |
+| `x1` | `number (double)` | — |
+| `y1` | `number (double)` | — |
+| `x2` | `number (double)` | — |
+| `y2` | `number (double)` | — |
+
+### ReceivingItemDetailDto
+
+`PianoBeauty.Application.Features.Receiving.DTOs.ReceivingItemDetailDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `serialNumber` | `string nullable` | — |
+| `year` | `integer (int32) nullable` | — |
+| `origin` | `string nullable` | — |
+| `locationId` | `integer (int64) nullable` | — |
+| `isRepairable` | `boolean nullable` | — |
+
+### ReceivingLineInspectionItemDto
+
+`PianoBeauty.Application.Features.Receiving.DTOs.ReceivingLineInspectionItemDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `receivingInstrumentId` | `integer (int64)` | — |
+| `result` | `string nullable` | — |
+| `discrepancyReason` | `string nullable` | — |
+
+### RepairableReportPartDto
+
+`PianoBeauty.Application.Features.Repairs.DTOs.RepairableReportPartDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `sparePartId` | `integer (int64)` | — |
+| `quantity` | `integer (int32)` | — |
+
+### CreateSparePartNoteItemDto
+
+`PianoBeauty.Application.Features.SparePartNotes.DTOs.CreateSparePartNoteItemDto`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `sparePartId` | `integer (int64)` | — |
+| `recommendedQuantity` | `integer (int32)` | — |
+| `estimatedUnitPrice` | `number (double)` | — |
+| `note` | `string nullable` | — |
+
+### LineInput
+
+`PianoBeauty.Application.Features.SparePartPurchases.LineInput`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `sparePartId` | `integer (int64) nullable` | — |
+| `partName` | `string nullable` | — |
+| `category` | `string nullable` | — |
+| `unit` | `string nullable` | — |
+| `boxes` | `BoxInput[] nullable` | — |
+| `itemType` | `string nullable` | — |
+| `accessoryId` | `integer (int64) nullable` | — |
+
+### WarehouseArrangementRequestMove
+
+`PianoBeauty.Application.Features.Inventory.DTOs.WarehouseArrangementRequestMove`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `instrumentId` | `integer (int64)` | — |
+| `fromLocationId` | `integer (int64)` | — |
+| `toLocationId` | `integer (int64)` | — |
+
+### FloorPoint
+
+`PianoBeauty.Application.Features.Inventory.DTOs.FloorPoint`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `x` | `number (double)` | — |
+| `y` | `number (double)` | — |
+
+### BoxInput
+
+`PianoBeauty.Application.Features.SparePartPurchases.BoxInput`
+
+| Trường | Kiểu | Required theo OpenAPI |
+|---|---|---|
+| `quantity` | `integer (int32)` | — |
+| `purchasePrice` | `number (double)` | — |
+| `locationId` | `integer (int64)` | — |

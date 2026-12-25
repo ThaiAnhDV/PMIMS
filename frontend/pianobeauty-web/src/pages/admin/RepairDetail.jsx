@@ -16,7 +16,6 @@ import {
   CheckCircle,
   XCircle,
   AlertTriangle,
-  AlertCircle,
   X,
   ChevronDown,
   History,
@@ -790,11 +789,6 @@ export default function RepairDetail() {
     [displayedPartLines, repairMaterials, cost, order?.status],
   );
 
-  // Tổng số lượng linh kiện hoàn trả kho theo báo cáo thực dùng
-  const totalPickingReturned = useMemo(() => {
-    return (repairMaterials || []).reduce((s, m) => s + (Number(m.returnedQuantity) || 0), 0);
-  }, [repairMaterials]);
-
   // Tổng hợp và kiểm tra danh sách phụ tùng thiếu tồn kho (CHỈ TÍNH BÁO CÁO MỚI CỦA LẦN HIỆN TẠI VÀ KHI CHƯA TẠO PHIẾU XUẤT)
   const partsStockCheck = useMemo(() => {
     // Sau khi đã tạo phiếu xuất linh kiện để sửa chữa thì không hiển thị cảnh báo tồn kho nữa
@@ -1261,7 +1255,7 @@ export default function RepairDetail() {
         .replace(/<!--PICKING_SLIP_JSON:.*?-->/gi, '')
         .trim();
 
-      const updatedOrder = await repairService.updateOrder(order.repairOrderId, {
+      await repairService.updateOrder(order.repairOrderId, {
         technicianId: order.technicianId,
         status: 'APPROVED',
         notes: baseNotes,

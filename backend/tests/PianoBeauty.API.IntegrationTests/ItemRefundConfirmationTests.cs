@@ -80,7 +80,7 @@ public partial class BusinessOperationsTests
         (await db.DispatchOrders.AsNoTracking().SingleAsync()).PaymentStatus.Should().Be("Paid");
         var first = DispatchOrderCompletionPolicy.ReadSection((await db.OutboundOrders.AsNoTracking().SingleAsync()).WorkflowData, "REFUND_CONFIRMATION")!;
         first["status"]!.ToString().Should().Be("PartiallyRefunded");
-        (await UpdateDispatch(db, id, payment: "Refunded", role: "SALE_STAFF")).Should().BeOfType<ConflictObjectResult>();
+        (await UpdateDispatch(db, id, payment: "Refunded", role: "SALE_STAFF")).Should().BeOfType<BadRequestObjectResult>();
         var timestamp = first["items"]![0]!["refundConfirmedAt"]!.ToString();
         (await Confirm(ids[0])).Should().BeOfType<ConflictObjectResult>();
         (await Confirm(ids[1])).Should().BeOfType<ConflictObjectResult>();

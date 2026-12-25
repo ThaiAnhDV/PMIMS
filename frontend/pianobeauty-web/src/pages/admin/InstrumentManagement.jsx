@@ -19,7 +19,6 @@ import {
   liquidationZoneLabel,
 } from '../../utils/storageLocations';
 import { buildInstrumentLocationTimeline } from '../../utils/instrumentLocationHistory';
-import { readableWorkflowNotes } from '../../utils/workflowNotes';
 import { salesContractService } from '../../services/salesContractService';
 import warehouseTransferService from '../../services/warehouseTransferService';
 import userService from '../../api/userService';
@@ -41,7 +40,6 @@ import {
   MapPin,
   Eye,
   Pencil,
-  Trash2,
   X,
   AlertTriangle,
   CheckCircle2,
@@ -49,7 +47,6 @@ import {
   AlertOctagon,
   Sparkles,
   Layers,
-  Download,
   ArchiveX,
   History,
   ArrowRight,
@@ -441,29 +438,6 @@ function getConditionGroup(item) {
   };
 }
 
-function isUnrepairableItem(item, condGroupKey) {
-  if (condGroupKey === 'UNREPAIRABLE') {
-    return true;
-  }
-  if (!item) {
-    return false;
-  }
-  const cond = String(item.raw?.condition || item.condition || '')
-    .trim()
-    .toLowerCase();
-  const status = String(item.raw?.status || item.status || '')
-    .trim()
-    .toLowerCase();
-  return (
-    cond === 'unrepairable' ||
-    cond === 'không thể sửa chữa' ||
-    status === 'pendingdisposal' ||
-    status === 'chờ thanh lý' ||
-    status === 'pendingdisposaltransfer' ||
-    status === 'chờ điều chuyển thanh lý'
-  );
-}
-
 const REPAIR_ORDER_STATUS_MAP = {
   PENDING: 'Chờ kiểm định',
   INSPECTING: 'Đang kiểm định',
@@ -838,167 +812,6 @@ export default function InstrumentManagement() {
     setLocationHistoryLoading(false);
   };
 
-  const buildLegacyLocationHistoryTimeline = (item, historyState, catalogsList) => {
-    if (!item) {
-      return [];
-    }
-
-    const locId = item.locationId || item.raw?.locationId;
-    const currentLoc =
-      item.locationObj ||
-      catalogsList.locations.find((l) => Number(l.locationId) === Number(locId));
-
-    const formatLocationObject = (loc) => {
-      if (!loc) {
-        return 'Chưa xếp vị trí';
-      }
-      const locationSearchText = normalizeLocationText(
-        [loc.zone, loc.locationCode, loc.locationName, loc.description].join(' '),
-      );
-      if (locationSearchText.includes('showroom') || locationSearchText.includes('trung bay')) {
-        return 'Showroom';
-      }
-      const zone =
-        loc.zone ||
-        (loc.description?.includes('Đàn Cũ')
-          ? 'Khu vực Đàn Cũ'
-          : loc.description?.includes('Đàn Mới')
-            ? 'Khu vực Đàn Mới'
-            : 'Khu vực Kho');
-      const aisle = loc.aisle || 'Dãy chung';
-      const rack = loc.rack
-        ? String(loc.rack).startsWith('Ô')
-          ? loc.rack
-          : 'Ô ' + loc.rack
-        : loc.locationName || loc.locationCode || '';
-      return zone + ' › ' + aisle + ' › ' + rack;
-    };
-
-    const currentLocLabel = formatLocationObject(currentLoc);
-
-    const getLocLabelByIdOrCode = (id, code) => {
-      if (!id && !code) {
-        return 'Chưa xác định';
-      }
-      const found = catalogsList.locations.find(
-        (l) => Number(l.locationId) === Number(id) || l.locationCode === code,
-      );
-      if (found) {
-        return formatLocationObject(found);
-      }
-      return code || (id ? 'Vị trí #' + id : 'Chưa xác định');
-    };
-
-    const events = [];
-
-    if (historyState?.localHistory && Array.isArray(historyState.localHistory)) {
-      historyState.localHistory.forEach((h, idx) => {
-        events.push({
-          id: 'local-' + idx,
-          date: new Date(h.timestamp || Date.now()),
-          type: 'TRANSFER',
-          typeLabel: 'Điều chuyển vị trí',
-          from: h.fromLocationLabel || getLocLabelByIdOrCode(h.fromLocationId),
-          to: h.toLocationLabel || getLocLabelByIdOrCode(h.toLocationId),
-          performedBy: h.performedBy || 'Thủ kho',
-          notes: h.reason || h.notes || 'Cập nhật vị trí lưu kho',
-          isCurrent: idx === 0,
-        });
-      });
-    }
-
-    if (historyState?.apiTransactions && Array.isArray(historyState.apiTransactions)) {
-      historyState.apiTransactions.forEach((t) => {
-        // Assessment only changes condition/status. It is not a warehouse
-        // location movement and must not appear in the location timeline.
-        if (String(t.transactionType || '').toUpperCase() === 'ASSESSMENT') {
-          return;
-        }
-        const pairedTransfer = historyState.apiTransactions.find(
-          (entry) =>
-            entry.transactionDate === t.transactionDate &&
-            entry.transactionType ===
-              (t.transactionType === 'TransferIn' ? 'TransferOut' : 'TransferIn'),
-        );
-        if (t.transactionType === 'TransferOut' && pairedTransfer) {
-          return;
-        }
-        const isTransfer = ['TRANSFER', 'TransferIn', 'TransferOut'].includes(t.transactionType);
-        const isShowroomTransfer = normalizeLocationText(t.notes).includes('showroom');
-        const fromLabel = getLocLabelByIdOrCode(
-          t.fromLocationId ||
-            (t.transactionType === 'TransferIn' ? pairedTransfer?.fromLocationId : null),
-          t.fromLocationCode || pairedTransfer?.fromLocationCode,
-        );
-        const toLabel =
-          t.transactionType === 'PickingCompleted'
-            ? 'Soạn hàng'
-            : isShowroomTransfer
-              ? 'Showroom'
-              : getLocLabelByIdOrCode(t.toLocationId, t.toLocationCode);
-        events.push({
-          id: 'api-' + t.inventoryTransactionId,
-          date: new Date(t.transactionDate),
-          type: isTransfer ? 'TRANSFER' : t.transactionType,
-          typeLabel:
-            t.transactionType === 'RECEIVING'
-              ? 'Tiếp nhận kho'
-              : t.transactionType === 'PickingCompleted'
-                ? 'Đã soạn hàng'
-                : t.transactionType === 'Restocked'
-                  ? 'Đã xếp lại vào kho'
-                  : t.transactionType === 'Adjustment'
-                    ? 'Điều chỉnh tồn kho'
-                    : isShowroomTransfer
-                      ? 'Chuyển qua trưng bày Showroom'
-                      : isTransfer
-                        ? 'Điều chuyển vị trí'
-                        : t.transactionType,
-          from: fromLabel,
-          to: toLabel,
-          performedBy: isShowroomTransfer ? 'Owner' : t.performedByUsername || 'Hệ thống',
-          notes: isShowroomTransfer
-            ? null
-            : readableWorkflowNotes(t.notes, 'Giao dịch thay đổi vị trí kho'),
-          isCurrent: false,
-        });
-      });
-    }
-
-    const receivedValue = item.raw?.receivedDate || item.raw?.receivedAt || item.raw?.createdAt;
-    const receivedDate = receivedValue
-      ? new Date(receivedValue)
-      : new Date(Date.now() - 30 * 86400000);
-    const contractNo = getInstrumentContractNo(item);
-
-    const initialReceivingEvent = {
-      id: 'initial-receiving',
-      date: receivedDate,
-      type: 'RECEIVING',
-      typeLabel: events.length === 0 ? 'Nhập kho ban đầu (Vị trí hiện tại)' : 'Nhập kho ban đầu',
-      from: 'Container nhập khẩu (HĐ: ' + contractNo + ')',
-      to:
-        events.length > 0
-          ? [...events].sort((a, b) => a.date.getTime() - b.date.getTime())[0].from
-          : currentLoc
-            ? currentLocLabel
-            : 'Khu vực tiếp nhận',
-      performedBy: 'Owner',
-      notes: item.raw?.notes || 'Tiếp nhận đàn từ container nhập khẩu theo hợp đồng ' + contractNo,
-      isCurrent: events.length === 0,
-    };
-
-    if (events.length === 0) {
-      return [initialReceivingEvent];
-    }
-
-    events.sort((a, b) => b.date.getTime() - a.date.getTime());
-    events[0].isCurrent = true;
-    events.push(initialReceivingEvent);
-
-    return events;
-  };
-
   const getInstrumentContractNo = (item) => {
     if (!item) {
       return '—';
@@ -1368,21 +1181,6 @@ export default function InstrumentManagement() {
     });
   };
 
-  const handleAddClick = () => {
-    setEditingItem(null);
-    setFormData({
-      condition: 'Tốt',
-      status: 'CÓ SẴN',
-      id: '',
-      modelId: '',
-      serial: '',
-      locationId: '',
-      purchasePrice: 0,
-      currentCostPrice: 0,
-    });
-    setIsFormModalOpen(true);
-  };
-
   const handleEditClick = (item) => {
     setEditingItem(item);
     setFormData({ ...item });
@@ -1442,14 +1240,6 @@ export default function InstrumentManagement() {
         completedOrder: null,
         cost: null,
       });
-    }
-  };
-
-  const handleImageChange = (e) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      const url = URL.createObjectURL(file);
-      setFormData({ ...formData, image: url });
     }
   };
 
@@ -1594,13 +1384,6 @@ export default function InstrumentManagement() {
     }
   };
 
-  const handleCancelTransfer = (item) => {
-    if (!item) {
-      return;
-    }
-    setInventoryActionModal({ type: 'cancel_transfer', item });
-  };
-
   const handleConfirmCancelTransfer = async (item) => {
     if (!item) {
       return;
@@ -1617,42 +1400,6 @@ export default function InstrumentManagement() {
       showToast('Không thể hủy điều chuyển: ' + (err.message || 'Lỗi hệ thống'), true);
     }
   };
-
-  const handleMoveToLiquidation = async () => {
-    const item = inventoryActionModal?.item;
-    if (!item) {
-      return;
-    }
-    try {
-      await instrumentService.updateStatus(item.instrumentId, 'PendingDisposal');
-      await refreshInventory();
-      setInventoryActionModal(null);
-    } catch (cause) {
-      setError(apiErrorMessage(cause, 'Không thể chuyển đàn sang thanh lý.'));
-    }
-  };
-
-  function renderCondition(condition) {
-    if (condition === 'Tốt') {
-      return (
-        <span className="im-badge im-badge-success">
-          <span className="im-badge-dot im-bg-success"></span>Tốt
-        </span>
-      );
-    } else if (condition === 'Trung bình') {
-      return (
-        <span className="im-badge im-badge-warning">
-          <span className="im-badge-dot im-bg-warning"></span>Trung bình
-        </span>
-      );
-    }
-    return (
-      <span className="im-badge im-badge-danger">
-        <span className="im-badge-dot im-bg-danger"></span>
-        {condition || '—'}
-      </span>
-    );
-  }
 
   function renderStatus(status) {
     if (
@@ -1849,12 +1596,6 @@ export default function InstrumentManagement() {
       Number(viewingItem?.raw?.currentCostPrice) ||
       viewingPurchasePrice;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
-  const firstVisiblePage = Math.max(1, Math.min(page - 2, totalPages - 4));
-  const visiblePages = Array.from(
-    { length: Math.min(5, totalPages) },
-    (_, index) => firstVisiblePage + index,
-  );
-
   if (role && !isOwner) {
     return null;
   }
@@ -3756,38 +3497,27 @@ export default function InstrumentManagement() {
             </div>
 
             <div className="im-modal-footer">
-              {(() => {
-                const locId = locationModalItem.locationId || locationModalItem.raw?.locationId;
-                const loc =
-                  locationModalItem.locationObj ||
-                  catalogs.locations.find((l) => Number(l.locationId) === Number(locId));
-
-                return (
-                  <>
-                    {!isSoldInstrument(locationModalItem) && (
-                      <button
-                        type="button"
-                        className="im-btn im-btn-primary"
-                        onClick={() => handleOpenLocationHistory(locationModalItem)}
-                        title="Xem lịch sử vị trí lưu kho của cây đàn này"
-                      >
-                        <History
-                          size={15}
-                          style={{ marginRight: '6px' }}
-                        />
-                      Lịch sử vị trí lưu kho
-                    </button>
-                    )}
-                    <button
-                      type="button"
-                      className="im-btn im-btn-outline"
-                      onClick={() => setLocationModalItem(null)}
-                    >
-                      Đóng
-                    </button>
-                  </>
-                );
-              })()}
+              {!isSoldInstrument(locationModalItem) && (
+                <button
+                  type="button"
+                  className="im-btn im-btn-primary"
+                  onClick={() => handleOpenLocationHistory(locationModalItem)}
+                  title="Xem lịch sử vị trí lưu kho của cây đàn này"
+                >
+                  <History
+                    size={15}
+                    style={{ marginRight: '6px' }}
+                  />
+                  Lịch sử vị trí lưu kho
+                </button>
+              )}
+              <button
+                type="button"
+                className="im-btn im-btn-outline"
+                onClick={() => setLocationModalItem(null)}
+              >
+                Đóng
+              </button>
             </div>
           </div>
         </div>

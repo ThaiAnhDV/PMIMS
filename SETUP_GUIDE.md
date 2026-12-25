@@ -1,6 +1,6 @@
 # Cấu hình cho thành viên trong nhóm (in-team setup)
 
-> Áp dụng cho repo `https://github.com/conqdinh94/SEP490_G99`.  
+> Áp dụng cho repo `https://github.com/ThaiAnhDV/PMIMS`.
 > Mục tiêu: clone → build → chạy Swagger trong ~5 phút, **không commit secret**.
 
 ---
@@ -10,8 +10,8 @@
 ### Bước 1 — Clone
 
 ```bash
-git clone https://github.com/conqdinh94/SEP490_G99.git
-cd SEP490_G99
+git clone https://github.com/ThaiAnhDV/PMIMS.git
+cd PMIMS
 ```
 
 ### Bước 2 — Tạo database MySQL
@@ -161,7 +161,7 @@ dotnet run --project PianoBeauty.API
 ## 5. TL;DR (Quá lười đọc?)
 
 ```bash
-git clone https://github.com/conqdinh94/SEP490_G99.git && cd SEP490_G99
+git clone https://github.com/ThaiAnhDV/PMIMS.git && cd PMIMS
 mysql -u root -p -e "CREATE DATABASE PianoBeautyDb CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
 cd backend/PianoBeauty.API
 dotnet user-secrets init

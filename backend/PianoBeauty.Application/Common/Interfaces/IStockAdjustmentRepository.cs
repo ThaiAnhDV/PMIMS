@@ -10,6 +10,8 @@ namespace PianoBeauty.Application.Common.Interfaces;
 /// </summary>
 public interface IStockAdjustmentRepository
 {
+    Task LockInstrumentAsync(long instrumentId, CancellationToken cancellationToken = default);
+
     /// <summary>Returns a page of adjustments ordered by newest first.</summary>
     Task<IReadOnlyList<StockAdjustment>> GetAllAsync(
         long? instrumentId = null,

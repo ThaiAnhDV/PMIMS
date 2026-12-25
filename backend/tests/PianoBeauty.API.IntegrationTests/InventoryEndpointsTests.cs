@@ -53,7 +53,6 @@ public sealed class InventoryEndpointsTests : IAsyncLifetime
 
     public Task DisposeAsync() => Task.CompletedTask;
 
-    private bool Skip => !_factory.IsDockerAvailable;
 
     private HttpClient ManagerClient() =>
         _factory.CreateAuthenticatedClient(_factory.Seeded.ManagerUserId, ManagerRole);
@@ -96,13 +95,29 @@ public sealed class InventoryEndpointsTests : IAsyncLifetime
         return body.GetProperty("stockAdjustmentId").GetInt64();
     }
 
+    [Fact]
+    public async Task ConcurrentAdjustmentRequests_CreateExactlyOnePendingHeader()
+    {
+        using var first = AdjusterClient();
+        using var second = AdjusterClient();
+        var body = AdjustmentBody(_factory.Seeded.InstrumentId, "Lost", "Concurrent count");
+        var responses = await Task.WhenAll(
+            first.PostAsJsonAsync("/api/v1/inventory/adjustments", body),
+            second.PostAsJsonAsync("/api/v1/inventory/adjustments", body));
+        responses.Select(r => r.StatusCode).Should().BeEquivalentTo(
+            new[] { HttpStatusCode.Created, HttpStatusCode.Conflict });
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PianoBeautyDbContext>();
+        (await db.StockAdjustments.CountAsync(a => a.InstrumentId == _factory.Seeded.InstrumentId && a.Status == "Pending"))
+            .Should().Be(1);
+        foreach (var response in responses) response.Dispose();
+    }
+
     // ---------- transfer ----------
 
     [Fact]
     public async Task SmartArrangement_PreviewIsReadOnly_ThenApplyUsesReturnedPlan()
     {
-        if (Skip)
-            return;
 
         await _factory.ResetInstrumentAsync();
         Dictionary<long, (string? Zone, string? Aisle)> originalLocations;
@@ -183,8 +198,6 @@ public sealed class InventoryEndpointsTests : IAsyncLifetime
     [Fact]
     public async Task SmartArrangement_ApplyReturns409_WhenWarehouseChangedAfterPreview()
     {
-        if (Skip)
-            return;
 
         var previewResponse = await ManagerClient()
             .GetAsync("/api/v1/inventory/smart-arrangement/preview");
@@ -228,8 +241,6 @@ public sealed class InventoryEndpointsTests : IAsyncLifetime
     [Fact]
     public async Task Transfer_Returns401_WhenNoTokenIsProvided()
     {
-        if (Skip)
-            return;
 
         var response = await _factory.CreateClient().PostAsJsonAsync(
             "/api/v1/inventory/transfer",
@@ -241,8 +252,6 @@ public sealed class InventoryEndpointsTests : IAsyncLifetime
     [Fact]
     public async Task Transfer_Returns403_WhenRoleLacksInventoryWrite()
     {
-        if (Skip)
-            return;
 
         var response = await ReadOnlyClient().PostAsJsonAsync(
             "/api/v1/inventory/transfer",
@@ -254,8 +263,6 @@ public sealed class InventoryEndpointsTests : IAsyncLifetime
     [Fact]
     public async Task Transfer_AppendsPairedTransactions_AndRelocatesInstrument()
     {
-        if (Skip)
-            return;
 
         await _factory.ResetInstrumentAsync();
 
@@ -308,8 +315,6 @@ public sealed class InventoryEndpointsTests : IAsyncLifetime
     [Fact]
     public async Task Transfer_ToCurrentLocation_Returns400()
     {
-        if (Skip)
-            return;
 
         await _factory.ResetInstrumentAsync();
         var response = await ManagerClient().PostAsJsonAsync(
@@ -322,8 +327,6 @@ public sealed class InventoryEndpointsTests : IAsyncLifetime
     [Fact]
     public async Task Transfer_UnknownInstrument_Returns404()
     {
-        if (Skip)
-            return;
 
         var response = await ManagerClient().PostAsJsonAsync(
             "/api/v1/inventory/transfer",
@@ -335,8 +338,6 @@ public sealed class InventoryEndpointsTests : IAsyncLifetime
     [Fact]
     public async Task Transfer_ToOccupiedInstrumentLocation_Returns409WithoutMovingInstrument()
     {
-        if (Skip)
-            return;
 
         await _factory.ResetInstrumentAsync();
         long blockerId;
@@ -393,8 +394,6 @@ public sealed class InventoryEndpointsTests : IAsyncLifetime
     [Fact]
     public async Task CreateAdjustment_Returns201_WithPendingStatus_AndNoTransaction()
     {
-        if (Skip)
-            return;
 
         await _factory.ResetInstrumentAsync();
 
@@ -430,8 +429,6 @@ public sealed class InventoryEndpointsTests : IAsyncLifetime
     [Fact]
     public async Task CreateAdjustment_Returns400_WhenQuantityIsNotOne()
     {
-        if (Skip)
-            return;
 
         var response = await AdjusterClient().PostAsJsonAsync(
             "/api/v1/inventory/adjustments",
@@ -449,8 +446,6 @@ public sealed class InventoryEndpointsTests : IAsyncLifetime
     [Fact]
     public async Task CreateAdjustment_Returns400_WhenTypeIsUnknown()
     {
-        if (Skip)
-            return;
 
         var response = await AdjusterClient().PostAsJsonAsync(
             "/api/v1/inventory/adjustments",
@@ -462,8 +457,6 @@ public sealed class InventoryEndpointsTests : IAsyncLifetime
     [Fact]
     public async Task CreateAdjustment_Returns400_WhenReasonIsBlank()
     {
-        if (Skip)
-            return;
 
         var response = await AdjusterClient().PostAsJsonAsync(
             "/api/v1/inventory/adjustments",
@@ -475,8 +468,6 @@ public sealed class InventoryEndpointsTests : IAsyncLifetime
     [Fact]
     public async Task CreateAdjustment_Returns409_WhenOneIsAlreadyPending()
     {
-        if (Skip)
-            return;
 
         await _factory.ResetInstrumentAsync();
         await FileAdjustmentAsync(AdjusterClient());
@@ -491,8 +482,6 @@ public sealed class InventoryEndpointsTests : IAsyncLifetime
     [Fact]
     public async Task GetAdjustments_Returns401_WhenNoTokenIsProvided()
     {
-        if (Skip)
-            return;
 
         var response = await _factory.CreateClient().GetAsync("/api/v1/inventory/adjustments");
 
@@ -502,8 +491,6 @@ public sealed class InventoryEndpointsTests : IAsyncLifetime
     [Fact]
     public async Task GetAdjustments_Returns200_AndFiltersByStatus()
     {
-        if (Skip)
-            return;
 
         var pending = await FileAdjustmentAsync(AdjusterClient());
 
@@ -521,8 +508,6 @@ public sealed class InventoryEndpointsTests : IAsyncLifetime
     [Fact]
     public async Task GetAdjustmentById_Returns404_ForUnknownId()
     {
-        if (Skip)
-            return;
 
         var response = await ReadOnlyClient().GetAsync("/api/v1/inventory/adjustments/999999");
 
@@ -534,8 +519,6 @@ public sealed class InventoryEndpointsTests : IAsyncLifetime
     [Fact]
     public async Task Approve_Returns403_WhenRoleLacksApprovalPermission()
     {
-        if (Skip)
-            return;
 
         await _factory.ResetInstrumentAsync();
         var adjustmentId = await FileAdjustmentAsync(AdjusterClient());
@@ -551,8 +534,6 @@ public sealed class InventoryEndpointsTests : IAsyncLifetime
     [Fact]
     public async Task Approve_Returns409_ForAlreadyRejectedAdjustment()
     {
-        if (Skip)
-            return;
 
         await _factory.ResetInstrumentAsync();
         var adjustmentId = await FileAdjustmentAsync(AdjusterClient());
@@ -573,10 +554,8 @@ public sealed class InventoryEndpointsTests : IAsyncLifetime
     // ---------- approval side effects ----------
 
     [Fact]
-    public async Task Approve_Damaged_AppendsTransaction_AndKeepsInstrumentStatus()
+    public async Task Approve_Damaged_AppendsTransaction_AndSendsInstrumentForRepair()
     {
-        if (Skip)
-            return;
 
         await _factory.ResetInstrumentAsync();
         var adjustmentId = await FileAdjustmentAsync(AdjusterClient(), "Damaged");
@@ -595,7 +574,7 @@ public sealed class InventoryEndpointsTests : IAsyncLifetime
         var instrument = await db.Instruments
             .AsNoTracking()
             .SingleAsync(i => i.InstrumentId == _factory.Seeded.InstrumentId);
-        instrument.Status.Should().Be("Available");
+        instrument.Status.Should().Be("Out-for-repair");
         instrument.Notes.Should().Contain("Damaged:");
 
         var transaction = await db.InventoryTransactions
@@ -607,10 +586,8 @@ public sealed class InventoryEndpointsTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Approve_Lost_ScrapsInstrument_AndIsNotRepeatable()
+    public async Task Approve_Lost_MarksInstrumentLost_AndIsNotRepeatable()
     {
-        if (Skip)
-            return;
 
         await _factory.ResetInstrumentAsync();
         var adjustmentId = await FileAdjustmentAsync(AdjusterClient(), "Lost");
@@ -624,7 +601,7 @@ public sealed class InventoryEndpointsTests : IAsyncLifetime
         var instrument = await db.Instruments
             .AsNoTracking()
             .SingleAsync(i => i.InstrumentId == _factory.Seeded.InstrumentId);
-        instrument.Status.Should().Be("Scrapped");
+        instrument.Status.Should().Be("Lost");
 
         // Terminal status: neither a second approval nor a new adjustment is allowed.
         var second = await ManagerClient()
@@ -640,8 +617,6 @@ public sealed class InventoryEndpointsTests : IAsyncLifetime
     [Fact]
     public async Task Reject_Returns200_AndLeavesStockUntouched()
     {
-        if (Skip)
-            return;
 
         await _factory.ResetInstrumentAsync();
         var adjustmentId = await FileAdjustmentAsync(AdjusterClient(), "Lost");
@@ -675,8 +650,6 @@ public sealed class InventoryEndpointsTests : IAsyncLifetime
     [Fact]
     public async Task Reject_Returns400_WhenReasonIsBlank()
     {
-        if (Skip)
-            return;
 
         await _factory.ResetInstrumentAsync();
         var adjustmentId = await FileAdjustmentAsync(AdjusterClient());
@@ -694,8 +667,6 @@ public sealed class InventoryEndpointsTests : IAsyncLifetime
     [Fact]
     public async Task Reject_Returns403_WhenRoleLacksApprovalPermission()
     {
-        if (Skip)
-            return;
 
         await _factory.ResetInstrumentAsync();
         var adjustmentId = await FileAdjustmentAsync(AdjusterClient());
@@ -715,8 +686,6 @@ public sealed class InventoryEndpointsTests : IAsyncLifetime
     [Fact]
     public async Task GetTransactions_Returns401_WhenNoTokenIsProvided()
     {
-        if (Skip)
-            return;
 
         var response = await _factory.CreateClient().GetAsync("/api/v1/inventory/transactions");
 
@@ -726,8 +695,6 @@ public sealed class InventoryEndpointsTests : IAsyncLifetime
     [Fact]
     public async Task GetTransactions_Returns403_WhenRoleLacksInventoryRead()
     {
-        if (Skip)
-            return;
 
         // A JWT whose role holds no inventory permission proves the
         // PermissionPolicyProvider gate without adding another fixture role.
@@ -741,8 +708,6 @@ public sealed class InventoryEndpointsTests : IAsyncLifetime
     [Fact]
     public async Task GetTransactions_Returns200_AndOnlyRowsOfTheRequestedInstrument()
     {
-        if (Skip)
-            return;
 
         await _factory.ResetInstrumentAsync();
         // Produce a known movement for the seeded instrument, then look it up.
@@ -769,8 +734,6 @@ public sealed class InventoryEndpointsTests : IAsyncLifetime
     [Fact]
     public async Task GetTransactions_FiltersByTypeAndDateWindow()
     {
-        if (Skip)
-            return;
 
         await _factory.ResetInstrumentAsync();
         await ManagerClient().PostAsJsonAsync(
@@ -800,8 +763,6 @@ public sealed class InventoryEndpointsTests : IAsyncLifetime
     [Fact]
     public async Task GetTransactions_ClampsPageSizeAboveTheCap()
     {
-        if (Skip)
-            return;
 
         var response = await ReadOnlyClient()
             .GetAsync("/api/v1/inventory/transactions?page=0&pageSize=9999");
@@ -815,8 +776,6 @@ public sealed class InventoryEndpointsTests : IAsyncLifetime
     [Fact]
     public async Task GetTransactions_UnknownType_Returns200WithEmptyPage()
     {
-        if (Skip)
-            return;
 
         // transactionType is deliberately not whitelisted, so an unknown value is
         // a valid search that matches nothing — not a 400. This is what keeps the
@@ -834,8 +793,6 @@ public sealed class InventoryEndpointsTests : IAsyncLifetime
     [Fact]
     public async Task GetInstrumentHistory_Returns401_WhenNoTokenIsProvided()
     {
-        if (Skip)
-            return;
 
         var response = await _factory.CreateClient()
             .GetAsync($"/api/v1/instruments/{_factory.Seeded.InstrumentId}/history");
@@ -846,8 +803,6 @@ public sealed class InventoryEndpointsTests : IAsyncLifetime
     [Fact]
     public async Task GetInstrumentHistory_Returns200_WithAscendingTimeline()
     {
-        if (Skip)
-            return;
 
         await _factory.ResetInstrumentAsync();
         // The log is append-only, so measure the delta rather than the absolute
@@ -882,8 +837,6 @@ public sealed class InventoryEndpointsTests : IAsyncLifetime
     [Fact]
     public async Task GetInstrumentHistory_UnknownInstrument_Returns404()
     {
-        if (Skip)
-            return;
 
         var response = await ReadOnlyClient().GetAsync("/api/v1/instruments/999999/history");
 
@@ -895,8 +848,6 @@ public sealed class InventoryEndpointsTests : IAsyncLifetime
     [Fact]
     public async Task GetInstrumentHistory_InstrumentWithoutMovements_Returns200Empty()
     {
-        if (Skip)
-            return;
 
         long freshInstrumentId;
         await using (var scope = _factory.Services.CreateAsyncScope())

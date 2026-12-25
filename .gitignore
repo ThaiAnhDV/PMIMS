@@ -87,3 +87,6 @@ CoverageReport/
 /backend/PianoBeauty.API/App_Data/
 /backups/
 .env.e2e
+
+# Local Docker credentials
+/.env

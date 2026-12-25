@@ -1,6 +1,6 @@
 # Khôi phục phiếu nhập Invoice sau khi dừng giao việc xếp kho
 
-**Đã duyệt** · FE6.1 · Nhập kho từ Commercial Invoice
+Đối chiếu code tại `d7c948a`. Luồng khôi phục và cờ chi tiết phiếu đã được triển khai.
 
 ## 1. Mục tiêu và phạm vi
 
@@ -21,7 +21,7 @@ Luồng chốt Invoice thông thường tiếp tục ghi nhận hàng thực nh�
 | Đối chiếu hàng đã lưu | Phiếu có ít nhất một dòng đàn hoặc một phụ kiện khớp tham chiếu phiếu và Invoice. Phụ kiện phải có tồn dương, `CreatedAt >= CreatedAt` của phiếu và `UpdatedAt <= UpdatedAt` của phiếu. Số linh kiện đã lưu theo tham chiếu của phiếu phải bằng 0. |
 | Kiểm tra ô và chốt | Dùng `ReceivingInstrument.LocationId` và bộ kiểm tra nhập đàn hiện có để xác nhận ô đích đang hoạt động, đúng loại, còn trống và mỗi cây có ô riêng. Khi đủ điều kiện, ghi đàn và giao dịch `Receipt` cho các dòng đàn, dùng số phụ kiện đã lưu để dựng lại dữ liệu phiếu, hoàn tất phiếu nhập, Invoice và Sales Contract liên kết nếu có. |
 
-**Thay `HasPlacementAsync`** bằng kiểm tra giao dịch `Receipt` theo mã tham chiếu nội bộ của phiếu, kết hợp với điều kiện `Draft` và các kiểm tra dòng thực nhận. Luồng cũ chuyển phiếu khỏi `Draft` ngay khi tạo phiếu xếp kho. Các phiếu ở `PendingPlacement`, `InTransitToWarehouse` hoặc `AwaitingWarehouseConfirmation` vì vậy trả `409` khi gọi API khôi phục. Điều kiện giao dịch giúp phát hiện ca dữ liệu cũ đã ghi tồn nhưng liên kết từ dòng nhận còn thiếu. [Điều kiện hiện tại](../backend/PianoBeauty.Application/Features/Receiving/Commands/FinalizeInvoiceCommand.cs) · [Cách ghi tham chiếu giao dịch nhập](../backend/PianoBeauty.Application/Features/Receiving/PlacementTasks/ReceivingMaterialisation.cs)
+Code hiện dùng kiểm tra giao dịch `Receipt` theo mã tham chiếu nội bộ của phiếu, kết hợp với điều kiện `Draft` và các kiểm tra dòng thực nhận. Luồng cũ chuyển phiếu khỏi `Draft` ngay khi tạo phiếu xếp kho. Các phiếu ở `PendingPlacement`, `InTransitToWarehouse` hoặc `AwaitingWarehouseConfirmation` vì vậy trả `409` khi gọi API khôi phục. Điều kiện giao dịch giúp phát hiện ca dữ liệu cũ đã ghi tồn nhưng liên kết từ dòng nhận còn thiếu. [Điều kiện hiện tại](../backend/PianoBeauty.Application/Features/Receiving/Commands/FinalizeInvoiceCommand.cs) · [Cách ghi tham chiếu giao dịch nhập](../backend/PianoBeauty.Application/Features/Receiving/PlacementTasks/ReceivingMaterialisation.cs)
 
 Điều kiện khôi phục không đạt trả `409` với lỗi hiện hành tương ứng. Đọc lại điều kiện và ghi tồn, nhật ký nhập, dữ liệu phiếu và trạng thái chứng từ trong cùng transaction. Lỗi giữa chừng phải rollback toàn bộ thay đổi của lần khôi phục. Hai yêu cầu đồng thời chỉ được ghi tồn một lần. Giá trị khấu trừ, tổng tiền và tỷ giá dùng từ Invoice đã lưu.
 
@@ -29,14 +29,13 @@ API tiếp tục yêu cầu `inventory.read` và `inventory.write`, nhận `reco
 
 ## 3. Chi tiết phiếu nhập
 
-Nút **Chốt phiếu đã khấu trừ** dùng `canRecoverInvoiceDeduction` từ API chi tiết phiếu và điều kiện hiển thị theo vai trò hiện có. Backend cần gán cờ này từ cùng bộ kiểm tra chỉ đọc ở các bước xác định ca gián đoạn, kiểm tra đã ghi tồn và đối chiếu hàng đã lưu. Mã hiện tại khai báo cờ trong DTO nhưng chưa gán khi đọc chi tiết. Lần bấm nút vẫn kiểm tra lại điều kiện và tình trạng ô trong transaction, vì dữ liệu có thể đổi sau khi mở trang. Khi thành công, tải lại chi tiết và hiển thị phiếu `Completed`. [Truy vấn chi tiết](../backend/PianoBeauty.Application/Features/Receiving/Queries/GetReceivingRecordByIdQuery.cs) · [Màn hình chi tiết](../frontend/pianobeauty-web/src/pages/admin/ReceivingRecordDetail.jsx)
+Nút **Chốt phiếu đã khấu trừ** dùng `canRecoverInvoiceDeduction` từ API chi tiết phiếu và điều kiện hiển thị theo vai trò hiện có. Backend gán cờ này bằng InvoiceDeductionRecovery.CheckAsync khi đọc chi tiết. Lần bấm nút vẫn kiểm tra lại điều kiện và tình trạng ô trong transaction, vì dữ liệu có thể đổi sau khi mở trang. Khi thành công, tải lại chi tiết và hiển thị phiếu `Completed`. [Truy vấn chi tiết](../backend/PianoBeauty.Application/Features/Receiving/Queries/GetReceivingRecordByIdQuery.cs) · [Màn hình chi tiết](../frontend/pianobeauty-web/src/pages/admin/ReceivingRecordDetail.jsx)
 
-## 4. Trình tự gỡ phụ thuộc và xóa bảng
+## 4. Đối chiếu schema và đường nâng cấp
 
-1. Đổi điều kiện khôi phục và nối cờ chi tiết phiếu. Dùng cơ sở dữ liệu kiểm thử đã áp dụng migration để xác minh API khôi phục và chốt Invoice hoạt động với schema sau khi xóa hai bảng.
-2. Gỡ điểm gọi thuộc luồng đã dừng trên giao diện và API, gồm gửi yêu cầu, danh sách, bắt đầu, xác nhận từng cây và hoàn thành phiếu xếp kho. Nút **Hoàn tất nhập kho** trên phiếu ngoài Invoice dùng `POST /receiving/records/{id}/complete` để chốt qua kiểm nhận sau khi đủ số lượng và chọn đủ ô cho các cây đàn. Điểm gọi cũ `confirm-quantity` được gỡ cùng luồng chờ xếp kho, tránh việc một lần xác nhận số lượng từ giao diện cũ chuyển thành ghi tồn.
-3. Kiểm tra trên từng môi trường trước migration. Điều kiện chạy là cả hai bảng có 0 bản ghi và có 0 phiếu ở ba trạng thái xếp kho nêu trên. Nếu có dữ liệu, dừng để đối soát và xin quyết định xử lý hoặc lưu trữ. Đặc biệt, phiếu `Draft` còn nhiệm vụ xếp kho phải được rà soát trước khi xóa, vì điều kiện cũ chặn phiếu này theo bản ghi nhiệm vụ. Tại lần kiểm tra MySQL cục bộ trước khi lập spec, hai bảng có 0 bản ghi và phiếu nhập hiện có ở `Completed`.
-4. Sau khi các phiên bản ứng dụng còn truy cập bảng đã được thay thế, gỡ ánh xạ EF của hai bảng và dùng migration xóa bảng con `warehouse_placement_task_items` trước bảng cha `warehouse_placement_tasks`. Đối chiếu schema, số chứng từ, số dòng nhập và số giao dịch kho trước và sau migration.
+Kiểm tra khả năng khôi phục hiện dựa vào receipt ledger, dòng thực nhận và dữ liệu Invoice trong [InvoiceDeductionRecovery](../backend/PianoBeauty.Application/Features/Receiving/InvoiceDeductionRecovery.cs). API hiện không công bố luồng warehouse-placement-tasks. Các trạng thái placement còn trong ReceivingRecordStatus phục vụ dữ liệu cũ và bị loại khỏi trường hợp khôi phục Draft.
+
+Migration liên quan phải đọc từ thư mục [Migrations](../backend/PianoBeauty.Infrastructure/Persistence/Migrations). Bản cập nhật đặc tả này không xóa dữ liệu hoặc xác nhận schema của mọi môi trường. Những yêu cầu xóa bảng cũ trong kế hoạch trước cần đối chiếu migration đã có và dữ liệu thực tế trước khi chạy.
 
 ## 5. Tiêu chí nghiệm thu
 
@@ -51,8 +50,8 @@ Nút **Chốt phiếu đã khấu trừ** dùng `canRecoverInvoiceDeduction` t�
 | Chốt Invoice mới sau migration | Cả `full`, `deduct` và `compensation` đều chốt được với dữ liệu hợp lệ. Số lượng nhận thực tế, vị trí, khoản khấu trừ hoặc hàng chờ giao bù khớp với chứng từ. |
 | Migration gặp bảng còn dữ liệu hoặc phiếu kẹt ở trạng thái xếp kho | Dừng đợt xóa. Phiếu và tồn kho vẫn tra cứu được để đối soát. |
 
-**Các quyết định đã duyệt**
+**Các quyết định của luồng hiện hành**
 
 1. Dùng trạng thái chứng từ và giao dịch `Receipt` để chặn khôi phục phiếu đã ghi tồn, thay cho truy vấn phiếu xếp kho.
 2. Bật lại khả năng hiển thị nút chốt lại trên chi tiết phiếu đủ điều kiện.
-3. Xóa cả hai bảng sau khi gỡ các điểm gọi cũ và đạt điều kiện kiểm tra dữ liệu ở từng môi trường.
+3. API khôi phục dùng receipt ledger; việc xử lý bảng lịch sử tuân theo migration và dữ liệu của từng môi trường.

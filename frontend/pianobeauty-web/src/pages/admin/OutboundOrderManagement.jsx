@@ -4,8 +4,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
   ClipboardList,
   Clock,
   Eye,
@@ -24,7 +22,6 @@ import {
   X,
   RotateCcw,
   Send,
-  ExternalLink,
 } from 'lucide-react';
 import outboundOrderService from '../../api/outboundOrderService';
 import repairService from '../../api/repairService';
@@ -53,15 +50,7 @@ const STATUS_FILTER_ID = 'outbound-status-filter';
 const FROM_DATE_FILTER_ID = 'outbound-date-from';
 const TO_DATE_FILTER_ID = 'outbound-date-to';
 
-const isFinalInspectionStatus = (status) => {
-  const value = String(status || '')
-    .trim()
-    .toLowerCase();
-  return ['pass', 'unrepairable', 'missing', 'lost', 'damaged', 'scratched'].includes(value);
-};
 
-const hasFinalAccessoryInspection = (notes) =>
-  /^\[OUTBOUND_PICKING:status=(pass|missing);available=\d+\]/i.test(String(notes || '').trim());
 
 export const isNewInstrumentCondition = (condition) =>
   ['new', 'mới', 'đàn mới', 'new piano'].includes(
@@ -171,7 +160,6 @@ export default function OutboundOrderManagement() {
     'WAREHOUSE_MANAGER',
   ].includes(currentRole);
 
-  const defaultTab = isSaleStaff ? 'handovers' : isOwner ? 'orders' : 'tasks';
   const activeTab = useMemo(() => {
     // if (rawTab === 'dispatch' && ['BUSINESS_OWNER', 'OWNER', 'ADMIN'].includes(currentRole)) return 'dispatch';
     if (isSaleStaff) {
@@ -193,7 +181,7 @@ export default function OutboundOrderManagement() {
   const [partOrders, setPartOrders] = useState([]);
   const [technicianNamesByRepair, setTechnicianNamesByRepair] = useState(() => new Map());
   const [handovers, setHandovers] = useState([]);
-  const [handoverLoading, setHandoverLoading] = useState(false);
+  const [, setHandoverLoading] = useState(false);
   const [deletingMissingOrderId, setDeletingMissingOrderId] = useState(null);
   const [selectedHandover, setSelectedHandover] = useState(null);
   const [showCreateOutboundOrderModal, setShowCreateOutboundOrderModal] = useState(false);
@@ -231,8 +219,8 @@ export default function OutboundOrderManagement() {
   const [partDetail, setPartDetail] = useState(null);
   const [partDetailMaterials, setPartDetailMaterials] = useState([]);
   const [allRepairMaterials, setAllRepairMaterials] = useState([]);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [updatingId, setUpdatingId] = useState(null);
+  const [detailLoading] = useState(false);
+  const [, setUpdatingId] = useState(null);
   const [restockingId, setRestockingId] = useState(null);
 
   useEffect(() => {
@@ -452,55 +440,7 @@ export default function OutboundOrderManagement() {
     };
   }, [activeTab, loadPartOrders]);
 
-  const setTab = (tab) => {
-    if (tab === 'tasks') {
-      setSearchParams({ tab: 'tasks' });
-    } else if (tab === 'parts') {
-      setSearchParams({ tab: 'parts' });
-    } else if (tab === 'handovers') {
-      setSearchParams({ tab: 'handovers' });
-    } else if (tab === 'dispatch') {
-      setSearchParams({ tab: 'dispatch' });
-    } else {
-      setSearchParams({});
-    }
-  };
 
-  const openDetail = async (orderId) => {
-    setDetailLoading(true);
-    setError('');
-    try {
-      const data = await outboundOrderService.getById(orderId);
-      let normalized = data;
-      if (['Picking', 'Inspected'].includes(data?.status)) {
-        const handovers = await outboundOrderService.getOrders().catch(() => []);
-        const handover = (Array.isArray(handovers) ? handovers : []).find(
-          (item) => Number(item.outboundOrderId) === Number(orderId),
-        );
-        const handoverDetail = handover?.orderHandoverId
-          ? await outboundOrderService.getById(handover.outboundOrderId).catch(() => null)
-          : null;
-        const instrumentsComplete = (data.items || []).every((item) =>
-          isFinalInspectionStatus(item.status),
-        );
-        const accessoryItems = (handoverDetail?.items || []).filter(
-          (item) => item.itemType === 'ACCESSORY' || item.accessoryId,
-        );
-        const accessoriesComplete = accessoryItems.every((item) =>
-          hasFinalAccessoryInspection(item.notes),
-        );
-        normalized = {
-          ...data,
-          status: instrumentsComplete && accessoriesComplete ? 'Inspected' : 'Picking',
-        };
-      }
-      setDetail(normalized);
-    } catch (cause) {
-      setError(apiErrorMessage(cause, 'Không thể lấy thông tin chi tiết phiếu xuất kho.'));
-    } finally {
-      setDetailLoading(false);
-    }
-  };
 
   const updateStatus = async (order, newStatus) => {
     setUpdatingId(order.outboundOrderId);
@@ -915,9 +855,6 @@ export default function OutboundOrderManagement() {
     ['DISPATCHED', 'DELIVERING'].includes(h.status),
   ).length;
   const completedHandoverCount = handovers.filter((h) => h.status === 'COMPLETED').length;
-  const cancelledHandoverCount = handovers.filter(
-    (h) => h.status === 'CANCELLED' || h.status === 'RETURNED',
-  ).length;
 
   return (
     <div className="personnel-layout">

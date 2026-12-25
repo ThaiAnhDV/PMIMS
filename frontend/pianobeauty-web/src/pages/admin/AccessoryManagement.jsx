@@ -1,12 +1,11 @@
 import Pagination, { PaginationSummary } from '../../components/common/Pagination';
 import { UnifiedTableLoading } from '../../components/common/UnifiedLoading';
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Package,
   PackageOpen,
   Boxes,
   Search,
-  Plus,
   RefreshCw,
   Pencil,
   Trash2,
@@ -18,10 +17,6 @@ import {
   MapPin,
   Layers,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  TrendingDown,
-  DollarSign,
   SlidersHorizontal,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
@@ -48,8 +43,6 @@ const CATEGORY_OPTIONS = [
 ];
 
 const UNIT_OPTIONS = ['Cái', 'Bộ', 'Chiếc', 'Hộp', 'Cặp', 'Cuộn'];
-
-const BRAND_OPTIONS = ['YAMAHA', 'KAWAI', 'ROLAND', 'CASIO', 'STEINWAY & SONS', 'KORG', 'Khác'];
 
 const EMPTY_FORM = {
   accessoryCode: '',
@@ -238,19 +231,6 @@ export default function AccessoryManagement() {
     });
   }, [items, locations, search, categoryFilter, locationZoneFilter]);
 
-  // KPI Metrics
-  const kpis = useMemo(() => {
-    const totalKinds = items.length;
-    const totalStock = items.reduce((sum, it) => sum + (Number(it.stockQuantity) || 0), 0);
-    const totalValue = items.reduce((sum, it) => {
-      const price = Number(it.purchasePrice || 0);
-      return sum + (Number(it.stockQuantity) || 0) * price;
-    }, 0);
-    const lowOrOutStock = items.filter((it) => (Number(it.stockQuantity) || 0) <= 5).length;
-
-    return { totalKinds, totalStock, totalValue, lowOrOutStock };
-  }, [items]);
-
   // Pagination
   const totalPages = Math.max(1, Math.ceil(filteredItems.length / PAGE_SIZE));
   const pagedItems = useMemo(() => {
@@ -270,21 +250,6 @@ export default function AccessoryManagement() {
       return () => clearTimeout(timer);
     }
   }, [successMessage]);
-
-  // Handle Form Open
-  const handleOpenCreate = () => {
-    // Find default accessory location
-    const accLoc = accessoryLocations.find((location) => floorCategory(location) === 'ACCESSORY');
-
-    setEditingItem(null);
-    setFormData({
-      ...EMPTY_FORM,
-      accessoryCode: '',
-      locationId: accLoc?.locationId || '',
-    });
-    setFormError('');
-    setIsFormOpen(true);
-  };
 
   const handleOpenEdit = (item) => {
     setEditingItem(item);

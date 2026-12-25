@@ -8,9 +8,6 @@ import {
   Eye,
   EyeOff,
   ArrowRight,
-  ArrowLeft,
-  ShieldCheck,
-  Info,
 } from 'lucide-react';
 import './login.css';
 

@@ -52,7 +52,6 @@ public sealed class ReceivingEndpointsTests : IClassFixture<ReceivingWorkflowApi
 
     public Task DisposeAsync() => Task.CompletedTask;
 
-    private bool Skip => !_factory.IsDockerAvailable;
 
     private HttpClient ManagerClient() =>
         _factory.CreateAuthenticatedClient(_factory.Seeded.ManagerUserId, ManagerRole);
@@ -63,8 +62,6 @@ public sealed class ReceivingEndpointsTests : IClassFixture<ReceivingWorkflowApi
     [Fact]
     public async Task ContractSerialPrecheck_BlocksExistingStock_AndCorrectedContractCanImportInvoice()
     {
-        if (Skip)
-            return;
         using var scope = _factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<PianoBeautyDbContext>();
         var role = await db.Roles.SingleAsync(role => role.RoleCode == ManagerRole);
@@ -127,8 +124,6 @@ public sealed class ReceivingEndpointsTests : IClassFixture<ReceivingWorkflowApi
     [InlineData("compensation", false)]
     public async Task FinalizeInvoice_RecordsStockAndCompletesReceiptOnce(string resolution, bool accessoriesOnly)
     {
-        if (Skip)
-            return;
         var invoiceNo = $"INVOICE-{Guid.NewGuid():N}";
         var serial = $"SER-{Guid.NewGuid():N}";
         using var scope = _factory.Services.CreateScope();
@@ -215,8 +210,6 @@ public sealed class ReceivingEndpointsTests : IClassFixture<ReceivingWorkflowApi
     [InlineData(true)]
     public async Task RecoverDeduction_UsesReceiptLedgerForEligibilityAndPosting(bool alreadyPosted)
     {
-        if (Skip)
-            return;
         using var client = ManagerClient();
         using var scope = _factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<PianoBeautyDbContext>();
@@ -317,8 +310,6 @@ public sealed class ReceivingEndpointsTests : IClassFixture<ReceivingWorkflowApi
     [Fact]
     public async Task FinalizeInvoice_ReusesMatchingAccessoryAndPreservesEachReceiptQuantity()
     {
-        if (Skip)
-            return;
         using var scope = _factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<PianoBeautyDbContext>();
         var location = new PianoBeauty.Domain.Entities.WarehouseLocation
@@ -438,8 +429,6 @@ public sealed class ReceivingEndpointsTests : IClassFixture<ReceivingWorkflowApi
     [Fact]
     public async Task GetRecords_Returns401_WhenNoTokenIsProvided()
     {
-        if (Skip)
-            return;
 
         var response = await _factory.CreateClient().GetAsync("/api/v1/receiving/records");
 
@@ -449,8 +438,6 @@ public sealed class ReceivingEndpointsTests : IClassFixture<ReceivingWorkflowApi
     [Fact]
     public async Task CreateRecord_Returns401_WhenNoTokenIsProvided()
     {
-        if (Skip)
-            return;
 
         var response = await _factory.CreateClient().PostAsJsonAsync(
             "/api/v1/receiving/records",
@@ -462,8 +449,6 @@ public sealed class ReceivingEndpointsTests : IClassFixture<ReceivingWorkflowApi
     [Fact]
     public async Task CreateRecord_Returns403_WhenRoleLacksInventoryWrite()
     {
-        if (Skip)
-            return;
 
         // SALE_STAFF only holds inventory.read.
         var response = await ReadOnlyClient().PostAsJsonAsync(
@@ -476,8 +461,6 @@ public sealed class ReceivingEndpointsTests : IClassFixture<ReceivingWorkflowApi
     [Fact]
     public async Task GetRecords_IsAllowed_WhenRoleOnlyHasInventoryRead()
     {
-        if (Skip)
-            return;
 
         var response = await ReadOnlyClient().GetAsync("/api/v1/receiving/records");
 
@@ -489,8 +472,6 @@ public sealed class ReceivingEndpointsTests : IClassFixture<ReceivingWorkflowApi
     [Fact]
     public async Task GetRecordById_Returns404_WhenRecordDoesNotExist()
     {
-        if (Skip)
-            return;
 
         var response = await ManagerClient().GetAsync("/api/v1/receiving/records/999999");
 
@@ -505,8 +486,6 @@ public sealed class ReceivingEndpointsTests : IClassFixture<ReceivingWorkflowApi
     [Fact]
     public async Task ReceivingFlow_MaterialisesInstrument_WhenEveryLinePasses()
     {
-        if (Skip)
-            return;
 
         var client = ManagerClient();
         var record = await CreateRecordAsync(client);
@@ -590,8 +569,6 @@ public sealed class ReceivingEndpointsTests : IClassFixture<ReceivingWorkflowApi
     [Fact]
     public async Task CreateAccessory_WithoutCode_ReturnsAndPersistsCodeBasedOnId()
     {
-        if (Skip)
-            return;
 
         using var client = ManagerClient();
         var response = await client.PostAsJsonAsync("/api/v1/accessories", new
@@ -616,8 +593,6 @@ public sealed class ReceivingEndpointsTests : IClassFixture<ReceivingWorkflowApi
     [Fact]
     public async Task ReceivingFlow_MaterialisesOnlyPassingLines_WhenOneLineFails()
     {
-        if (Skip)
-            return;
 
         var client = ManagerClient();
         var record = await CreateRecordAsync(client);
@@ -682,8 +657,6 @@ public sealed class ReceivingEndpointsTests : IClassFixture<ReceivingWorkflowApi
     [Fact]
     public async Task AddLine_Returns409_WhenRecordIsNoLongerDraft()
     {
-        if (Skip)
-            return;
 
         var client = ManagerClient();
         var record = await CreateRecordAsync(client);
@@ -720,8 +693,6 @@ public sealed class ReceivingEndpointsTests : IClassFixture<ReceivingWorkflowApi
     [Fact]
     public async Task ReportDiscrepancy_MarksLineFailed_AndInspectResolvesToDiscrepancy()
     {
-        if (Skip)
-            return;
 
         var client = ManagerClient();
         var record = await CreateRecordAsync(client);
@@ -764,8 +735,6 @@ public sealed class ReceivingEndpointsTests : IClassFixture<ReceivingWorkflowApi
     [Fact]
     public async Task Inspect_Returns409_WhenSerialAlreadyExistsInInventory()
     {
-        if (Skip)
-            return;
 
         var client = ManagerClient();
 
@@ -824,8 +793,6 @@ public sealed class ReceivingEndpointsTests : IClassFixture<ReceivingWorkflowApi
     [Fact]
     public async Task GetRecords_ReturnsPagedResult_FilterableByStatus()
     {
-        if (Skip)
-            return;
 
         var client = ManagerClient();
         await CreateRecordAsync(client);

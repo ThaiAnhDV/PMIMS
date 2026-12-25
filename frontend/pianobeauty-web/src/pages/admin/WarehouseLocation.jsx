@@ -31,13 +31,8 @@ import {
   X,
   ChevronDown,
   ChevronRight,
-  RefreshCw,
   FolderTree,
-  Grid,
-  Calendar,
-  FileText,
   History,
-  Archive,
 } from 'lucide-react';
 import './WarehouseLocation.css';
 import WarehouseFloorPlan from '../../components/admin/WarehouseFloorPlan';
@@ -266,7 +261,7 @@ function BoxTimeline({ box: c, renderReceipt }) {
           <div className="wl-ht-content">
             <div className="wl-ht-time"><strong>{event.title}:</strong> {event.date ? new Date(event.date).toLocaleString('vi-VN') : 'Chưa ghi nhận thời điểm'}</div>
             <div className="wl-ht-desc">{event.description}</div>
-            {event.taskId && <button type="button" className="wl-hic-action-btn" onClick={() => navigate(`/inventory-audit/assignment?taskId=${encodeURIComponent(event.taskId)}`)}>Xem báo cáo kiểm kê</button>}
+            {event.taskId && <Link className="wl-hic-action-btn" to={`/inventory-audit/assignment?taskId=${encodeURIComponent(event.taskId)}`}>Xem báo cáo kiểm kê</Link>}
           </div>
         </div>
       ))}
@@ -382,7 +377,6 @@ export default function WarehouseLocation() {
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [createIntent, setCreateIntent] = useState('CELL');
   const isAddingRack = createIntent === 'SP_RACK';
-  const [bulkQuantity, setBulkQuantity] = useState(5);
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [contextMenu, setContextMenu] = useState(null);
   const [isMapPanning, setIsMapPanning] = useState(false);
@@ -402,8 +396,6 @@ export default function WarehouseLocation() {
     });
   const [bulkDeleteRow, setBulkDeleteRow] = useState(null);
   const [selectedCellIds, setSelectedCellIds] = useState(() => new Set());
-  const [isBulkRowSelecting, setIsBulkRowSelecting] = useState(false);
-  const [selectedRowNames, setSelectedRowNames] = useState(() => new Set());
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
@@ -570,8 +562,6 @@ export default function WarehouseLocation() {
   useEffect(() => {
     setIsGroupFilterOpen(false);
     setGroupFilterSearch('');
-    setIsBulkRowSelecting(false);
-    setSelectedRowNames(new Set());
   }, [activeTab]);
 
   useEffect(() => {
@@ -715,43 +705,6 @@ export default function WarehouseLocation() {
       setAccessories(Array.isArray(accResult) ? accResult : []);
     } catch (cause) {
       setError(apiErrorMessage(cause, 'Không thể tải dữ liệu vị trí kho.'));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleDeleteAllTestInventory = async () => {
-    const confirmed = await modal.confirm({
-      title: 'Xóa toàn bộ dữ liệu test',
-      message:
-        'Xóa toàn bộ dữ liệu hàng hóa để test? Thao tác này sẽ xóa tất cả đàn, phụ kiện và linh kiện đang có trong hệ thống, nhưng giữ nguyên sơ đồ hàng/ô kho.',
-      variant: 'danger',
-      confirmText: 'Xác nhận xóa hết',
-    });
-    if (!confirmed) {
-      return;
-    }
-
-    setLoading(true);
-    setError('');
-    setSuccessMessage('');
-    try {
-      const result = await warehouseLocationService.clearInventoryTestData();
-      const clearedCount =
-        Number(result?.clearedInstruments || 0) +
-        Number(result?.clearedAccessories || 0) +
-        Number(result?.clearedSpareParts || 0);
-
-      localStorage.removeItem('warehouse_depleted_containers');
-      setManualDepletedMap({});
-      setSelectedLocationId(null);
-      setIsModalOpen(false);
-      await loadData();
-      setSuccessMessage(
-        `Đã dọn sạch ${clearedCount} mặt hàng test và giải phóng toàn bộ vị trí kho.`,
-      );
-    } catch (cause) {
-      setError(apiErrorMessage(cause, 'Không thể xóa toàn bộ dữ liệu hàng hóa test.'));
     } finally {
       setLoading(false);
     }
@@ -1174,11 +1127,6 @@ export default function WarehouseLocation() {
     [allWithdrawals, manualDepletedMap, spareParts, locations],
   );
 
-  // Backward-compatible wrapper for single container lookup
-  const getContainerDetail = (locId, c) => {
-    return getRackContainerDetails(locId, [c])[0] || {};
-  };
-
   // Split locations by type (only active locations)
   const instrumentLocations = useMemo(() => {
     return locations.filter((l) => l.isActive !== false).filter(isInstrumentOrAccessoryLocation);
@@ -1409,40 +1357,6 @@ export default function WarehouseLocation() {
     return { total, occupied, empty, totalStored, zonesCount, aislesCount };
   }, [instrumentLocations, instruments]);
 
-  const sparePartKpis = useMemo(() => {
-    const totalRacks = sparePartLocations.length;
-    const occupiedRacks = sparePartLocations.filter((l) => {
-      const parts = getSparePartsAtLocation(l.locationId);
-      const allContainers = Array.isArray(l.containers) ? l.containers : [];
-      const details = getRackContainerDetails(l.locationId, allContainers);
-      const activeContainers = details.filter((c) => !c.isDepleted);
-      return parts.length > 0 || activeContainers.length > 0;
-    }).length;
-    const emptyRacks = totalRacks - occupiedRacks;
-    const totalActiveContainers = sparePartLocations.reduce((sum, l) => {
-      const allContainers = Array.isArray(l.containers) ? l.containers : [];
-      const details = getRackContainerDetails(l.locationId, allContainers);
-      return sum + details.filter((c) => !c.isDepleted).length;
-    }, 0);
-    const liveStock = sparePartLocations
-      .flatMap((l) => l.partStock || [])
-      .filter((s) => s.remainingQuantity > 0);
-    const storedPartsCount = new Set(liveStock.map((s) => s.sparePartId)).size;
-    const totalUnits = liveStock.reduce((sum, s) => sum + s.remainingQuantity, 0);
-    const zonesCount = new Set(sparePartLocations.map((l) => l.zone || 'Chưa phân khu')).size;
-    const aislesCount = new Set(sparePartLocations.map((l) => `${l.zone}_${l.aisle}`)).size;
-    return {
-      totalRacks,
-      occupiedRacks,
-      emptyRacks,
-      totalContainers: totalActiveContainers,
-      storedPartsCount,
-      totalUnits,
-      zonesCount,
-      aislesCount,
-    };
-  }, [sparePartLocations, spareParts, getRackContainerDetails]);
-
   // Instrument layout: Zone (Khu vực) -> Aisle (Dãy) -> Cells (Ô)
   const instrumentHierarchy = useMemo(() => {
     const zoneMap = new Map();
@@ -1669,9 +1583,6 @@ export default function WarehouseLocation() {
       restoreLocationId: null,
     });
     setCreateIntent(intent);
-    if (intent === 'BULK') {
-      setBulkQuantity(5);
-    }
     setIsCreateOpen(true);
   };
 
@@ -2214,7 +2125,8 @@ export default function WarehouseLocation() {
       };
 
       if (form.restoreLocationId) {
-        const { locationCode: _locationCode, ...restorePayload } = payload;
+        const restorePayload = { ...payload };
+        delete restorePayload.locationCode;
         await warehouseLocationService.update(form.restoreLocationId, {
           ...restorePayload,
           isActive: true,
@@ -2362,7 +2274,6 @@ export default function WarehouseLocation() {
     }
     const isAccessory = loc.locationType === 'ACCESSORY' || getCategoryKey(loc) === 'ACCESSORY';
     const isInst = !isAccessory && (loc.locationType || 'INSTRUMENT') === 'INSTRUMENT';
-    const isSparePart = loc.locationType === 'SPARE_PART';
 
     const hasItems = isInst
       ? isInstrumentCellUnavailable(loc)
@@ -2478,7 +2389,7 @@ export default function WarehouseLocation() {
         (loc.aisle || '').localeCompare(aisleName, 'vi', { sensitivity: 'base' }) === 0,
     );
 
-  const handleDeleteInstrumentAisle = async (zoneName, aisleName, aisleLocs) => {
+  const handleDeleteInstrumentAisle = async (zoneName, aisleName) => {
     const fullLocs = getAllLocationsInInstrumentAisle(zoneName, aisleName);
     const occupiedCount = fullLocs.filter(
       (loc) =>
@@ -2532,7 +2443,7 @@ export default function WarehouseLocation() {
     }
   };
 
-  const handleDeleteInstrumentZone = async (zoneName, zoneLocs) => {
+  const handleDeleteInstrumentZone = async (zoneName) => {
     const allZoneLocs = instrumentLayoutLocations.filter(
       (loc) =>
         getInstrumentZoneName(loc).localeCompare(zoneName, 'vi', { sensitivity: 'base' }) === 0,
@@ -2587,12 +2498,6 @@ export default function WarehouseLocation() {
     } finally {
       setLoading(false);
     }
-  };
-
-  const handleDeleteInstrumentRow = (rowName, rowLocs) => {
-    const firstLoc = rowLocs?.[0];
-    const zoneName = firstLoc ? getInstrumentZoneName(firstLoc) : '';
-    return handleDeleteInstrumentAisle(zoneName, rowName, rowLocs);
   };
 
   const startBulkCellSelection = (aisleKey) => {
@@ -3095,7 +3000,7 @@ export default function WarehouseLocation() {
                                 <button
                                   type="button"
                                   className="wl-zone-delete-btn"
-                                  onClick={() => handleDeleteInstrumentZone(zoneName, zoneLocs)}
+                                  onClick={() => handleDeleteInstrumentZone(zoneName)}
                                   disabled={loading || zoneHasItems}
                                   title={zoneHasItems ? `Khu vực "${zoneName}" đang có hàng hóa nên không thể xóa` : `Xóa toàn bộ Khu vực "${zoneName}"`}
                                 >
@@ -3198,7 +3103,7 @@ export default function WarehouseLocation() {
                                                 <button
                                                   type="button"
                                                   className="wl-row-action wl-row-delete"
-                                                  onClick={() => handleDeleteInstrumentAisle(zoneName, aisleName, aisleLocs)}
+                                                  onClick={() => handleDeleteInstrumentAisle(zoneName, aisleName)}
                                                   disabled={loading || aisleHasOccupiedCells}
                                                   title={aisleHasOccupiedCells ? `Dãy "${aisleName}" đang có đàn nên không thể xóa` : `Xóa Dãy ${aisleName}`}
                                                 >

@@ -1,5 +1,5 @@
 import Pagination, { PaginationSummary } from '../../components/common/Pagination';
-import { useState, useEffect, useMemo, useRef, useCallback, Fragment } from 'react';
+import { lazy, useState, useEffect, useMemo, useRef, useCallback, Fragment } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate, useLocation } from 'react-router-dom';
 import Sidebar from '../../components/sidebar/Sidebar';
@@ -27,9 +27,9 @@ import {
 import { Header } from '../../components/header/Header';
 import MobileDatePicker from '../../components/common/MobileDatePicker';
 import MobileSelect from '../../components/common/MobileSelect';
-import SalesContractManagement from '../../components/admin/SalesContractManagement';
+const SalesContractManagement = lazy(() => import('../../components/admin/SalesContractManagement'));
 import { salesContractService } from '../../services/salesContractService';
-import InvoiceManagement from '../../components/admin/InvoiceManagement';
+const InvoiceManagement = lazy(() => import('../../components/admin/InvoiceManagement'));
 import SparePartPurchaseReceiving from '../../components/admin/SparePartPurchaseReceiving';
 import HierarchicalLocationPicker from '../../components/admin/HierarchicalLocationPicker';
 import ReceivingReceiptExportButton from '../../components/admin/ReceivingReceiptExportButton';
@@ -57,20 +57,15 @@ import {
 import './PersonnelManagement.css';
 import './SupplierBatchManagement.css';
 import {
-  Download,
-  Table,
   PlusCircle,
   Building2,
   Warehouse,
-  Music,
   Archive,
   ChevronDown,
-  ChevronUp,
   ChevronRight,
   Search,
   Database,
   X,
-  ShieldCheck,
   Save,
   Piano,
   ArrowLeft,
@@ -81,22 +76,16 @@ import {
   XCircle,
   Edit2,
   Trash2,
-  RotateCcw,
   Package,
   ShoppingCart,
   FileText,
-  AlertTriangle,
   AlertCircle,
   Receipt,
   MinusCircle,
   RefreshCw,
-  Loader2,
   Plus,
   Boxes,
-  Wrench,
   ExternalLink,
-  Send,
-  MapPin,
 } from 'lucide-react';
 const normalize = (value) =>
   String(value || '')
@@ -242,13 +231,6 @@ export const detectItemCategory = (item) => {
   return 'PIANO';
 };
 
-const formatWarehouseLocationOption = (loc) => {
-  const position = [loc.aisle ? `Hàng ${loc.aisle}` : '', loc.rack ? `Ô ${loc.rack}` : '']
-    .filter(Boolean)
-    .join(' - ');
-  const name = loc.locationName || position || 'Vị trí lưu kho';
-  return `${name} (${loc.locationCode})`;
-};
 
 export const deduplicateReceivingRecords = (records) => {
   if (!Array.isArray(records)) {
@@ -779,39 +761,16 @@ export default function SupplierBatchManagement() {
     new URLSearchParams(location.search).get('tab') === 'invoice-receiving';
   const reconciliationContractNo = new URLSearchParams(location.search).get('contract');
   const currentRole = getCurrentUser()?.role?.trim().toUpperCase();
-  const canApproveDiscrepancy = ['ADMIN', 'MANAGER', 'WAREHOUSE_MANAGER'].includes(currentRole);
   const [suppliers, setSuppliers] = useState([]);
   const [batches, setBatches] = useState([]);
-  const [batchDetails, setBatchDetails] = useState({});
+  const [batchDetails] = useState({});
   const [receivingRecords, setReceivingRecords] = useState([]);
   const [receivingDetails, setReceivingDetails] = useState({});
-  const [discrepancyReports, setDiscrepancyReports] = useState([]);
-  const [collapsedBatchIds, setCollapsedBatchIds] = useState(new Set());
+  const [, setDiscrepancyReports] = useState([]);
   const [collapsedReceivingIds, setCollapsedReceivingIds] = useState(new Set());
 
-  const toggleBatchCollapse = (batchId, e) => {
-    e?.stopPropagation?.();
-    setCollapsedBatchIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(batchId)) {
-        next.delete(batchId);
-      } else {
-        next.add(batchId);
-      }
-      return next;
-    });
-  };
 
-  const collapseAllBatches = () => {
-    const idsWithChildren = batches
-      .filter((b) => batches.some((child) => Number(child.parentBatchId) === Number(b.batchId)))
-      .map((b) => b.batchId);
-    setCollapsedBatchIds(new Set(idsWithChildren));
-  };
 
-  const expandAllBatches = () => {
-    setCollapsedBatchIds(new Set());
-  };
 
   const toggleReceivingCollapse = (recId, e) => {
     e?.stopPropagation?.();
@@ -826,25 +785,7 @@ export default function SupplierBatchManagement() {
     });
   };
 
-  const collapseAllReceivings = () => {
-    const idsWithChildren = receivingRecords
-      .filter((r) => {
-        return receivingRecords.some((child) => {
-          if (child.receivingRecordId === r.receivingRecordId) {
-            return false;
-          }
-          const b = batches.find((entry) => Number(entry.batchId) === Number(child.batchId));
-          const pId = child.parentBatchId || b?.parentBatchId;
-          return pId && Number(pId) === Number(r.batchId);
-        });
-      })
-      .map((r) => r.receivingRecordId);
-    setCollapsedReceivingIds(new Set(idsWithChildren));
-  };
 
-  const expandAllReceivings = () => {
-    setCollapsedReceivingIds(new Set());
-  };
   const [activeTab, setActiveTab] = useState(() => {
     const requestedTab = new URLSearchParams(window.location.search).get('tab');
     if (requestedTab === 'invoices') {
@@ -855,10 +796,7 @@ export default function SupplierBatchManagement() {
     }
     return 'contracts';
   });
-  const [salesContractCount, setSalesContractCount] = useState(() => {
-    return salesContractService.getAll().length;
-  });
-  const [invoiceCount, setInvoiceCount] = useState(() => {
+  const [, setInvoiceCount] = useState(() => {
     return invoiceService.getAll().length;
   });
   const [selectedContractForInvoice, setSelectedContractForInvoice] = useState(null);
@@ -868,7 +806,7 @@ export default function SupplierBatchManagement() {
   const [successMessage, setSuccessMessage] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const [workflowResetVersion, setWorkflowResetVersion] = useState(0);
+  const [workflowResetVersion] = useState(0);
 
   const handleCloseReceivingDetail = () => {
     setIsReceivingDetailOpen(false);
@@ -1281,15 +1219,6 @@ export default function SupplierBatchManagement() {
     return availableLocationsList.filter((l) => isSparePartLocation(l));
   }, [availableLocationsList, isSparePartLocation]);
 
-  const getLocationsForCategory = useCallback(
-    (category) => {
-      if (category === 'SPARE_PART') {
-        return sparePartLocationsList;
-      }
-      return pianoAndAccessoryLocations;
-    },
-    [sparePartLocationsList, pianoAndAccessoryLocations],
-  );
 
   const [storedDrafts, setStoredDrafts] = useState([]);
   const refreshStoredDrafts = useCallback(() => {
@@ -1368,23 +1297,6 @@ export default function SupplierBatchManagement() {
     [invoiceItemsWithLocation, extraItems, isAddingExtraItem, extraItemForm, draftPianoLocations],
   );
 
-  const getLocationsForItem = useCallback(
-    (item) => {
-      const cat = item?.category || detectItemCategory(item);
-      if (cat === 'SPARE_PART') {
-        return sparePartLocationsList;
-      }
-      if (cat === 'PIANO') {
-        const reservedIds = getReservedPianoLocationIds(item);
-        return pianoAndAccessoryLocations.filter(
-          (location) =>
-            isEmptyInstrumentLocation(location) && !reservedIds.has(Number(location.locationId)),
-        );
-      }
-      return pianoAndAccessoryLocations;
-    },
-    [sparePartLocationsList, pianoAndAccessoryLocations, getReservedPianoLocationIds],
-  );
 
   const categoryCounts = useMemo(() => {
     let piano = 0;
@@ -1785,8 +1697,6 @@ export default function SupplierBatchManagement() {
   }, [modalPage, totalModalPages]);
 
   const [supplierFilter, setSupplierFilter] = useState('');
-  const [typeFilter, setTypeFilter] = useState('');
-  const [brandFilter, setBrandFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [query, setQuery] = useState('');
   const [fromDate, setFromDate] = useState('');
@@ -1817,40 +1727,6 @@ export default function SupplierBatchManagement() {
     return item.createdDate || item.createdAt;
   };
 
-  const getItemUpdatedDate = (item, type) => {
-    if (!item) {
-      return null;
-    }
-    if (type === 'proposal') {
-      return (
-        item.updatedDate ||
-        item.updatedAt ||
-        item.createdDate ||
-        item.createdAt ||
-        item.proposalDate
-      );
-    }
-    if (type === 'batch') {
-      return (
-        item.updatedDate || item.updatedAt || item.createdDate || item.createdAt || item.orderDate
-      );
-    }
-    if (type === 'receiving') {
-      return (
-        item.updatedDate ||
-        item.updatedAt ||
-        item.createdDate ||
-        item.createdAt ||
-        item.receivedDate
-      );
-    }
-    if (type === 'discrepancy') {
-      return (
-        item.updatedDate || item.updatedAt || item.createdDate || item.createdAt || item.reportedAt
-      );
-    }
-    return item.updatedDate || item.updatedAt || item.createdDate || item.createdAt;
-  };
 
   const checkDateRange = (dateStr) => {
     if (!fromDate && !toDate) {
@@ -2163,36 +2039,6 @@ export default function SupplierBatchManagement() {
     });
   }, [receivingRecords, batches, query, supplierFilter, statusFilter, receivingDateFilter]);
 
-  const filteredDiscrepancies = useMemo(() => {
-    const q = normalize(query);
-    const list = Array.isArray(discrepancyReports) ? discrepancyReports : [];
-    const batchList = Array.isArray(batches) ? batches : [];
-    return list.filter((report) => {
-      if (supplierFilter) {
-        const batch = batchList.find((b) => Number(b.batchId) === Number(report.batchId));
-        if (batch && Number(batch.supplierId) !== Number(supplierFilter)) {
-          return false;
-        }
-      }
-      if (statusFilter && report.status !== statusFilter) {
-        return false;
-      }
-      if (fromDate || toDate) {
-        const cDate = getItemCreatedDate(report, 'discrepancy');
-        if (!checkDateRange(cDate)) {
-          return false;
-        }
-      }
-      if (q) {
-        const codeMatch = normalize(report.receivingCode).includes(q);
-        const batchMatch = normalize(report.batchCode).includes(q);
-        if (!codeMatch && !batchMatch) {
-          return false;
-        }
-      }
-      return true;
-    });
-  }, [discrepancyReports, batches, query, supplierFilter, statusFilter, fromDate, toDate]);
 
   useEffect(() => {
     const media = window.matchMedia('(max-width: 768px)');
@@ -2243,7 +2089,7 @@ export default function SupplierBatchManagement() {
   });
 
   const [isDiscrepancyModalOpen, setIsDiscrepancyModalOpen] = useState(false);
-  const [discrepancyBatchId, setDiscrepancyBatchId] = useState(null);
+  const [discrepancyBatchId] = useState(null);
   const [discrepancyNotes, setDiscrepancyNotes] = useState('');
   const [discrepancyItemNotes, setDiscrepancyItemNotes] = useState({});
 
@@ -2688,83 +2534,9 @@ export default function SupplierBatchManagement() {
     return false;
   };
 
-  const getBatchCounts = (batch) => {
-    const detail = batchDetails[batch.batchId];
-    const items = detail?.batchItems || batch?.batchItems || [];
-    if (items.length > 0) {
-      const inst = items.reduce(
-        (sum, it) => sum + (!isSparePartBatchItem(it) ? Number(it.quantity || 0) : 0),
-        0,
-      );
-      const parts = items.reduce(
-        (sum, it) => sum + (isSparePartBatchItem(it) ? Number(it.quantity || 0) : 0),
-        0,
-      );
-      return { instrumentCount: inst, sparePartCount: parts };
-    }
-    return {
-      instrumentCount: Number(batch?.instrumentCount || detail?.instrumentCount || 0),
-      sparePartCount: Number(batch?.sparePartCount || detail?.sparePartCount || 0),
-    };
-  };
 
-  const rootBatches = useMemo(() => {
-    return batches.filter(
-      (b) =>
-        !(b.parentBatchId && batches.some((p) => Number(p.batchId) === Number(b.parentBatchId))),
-    );
-  }, [batches]);
 
-  const { instrumentCount, partCount } = useMemo(() => {
-    let totalInst = 0;
-    let totalParts = 0;
-    for (const batch of rootBatches) {
-      const counts = getBatchCounts(batch);
-      totalInst += counts.instrumentCount;
-      totalParts += counts.sparePartCount;
-    }
-    return { instrumentCount: totalInst, partCount: totalParts };
-  }, [rootBatches, batchDetails, spareParts]);
 
-  const openReceivingModal = async (batchId) => {
-    const batch = batchDetails[batchId] || batches.find((item) => item.batchId === batchId) || null;
-    const now = new Date();
-    const localToday = new Date(now.getTime() - now.getTimezoneOffset() * 60000)
-      .toISOString()
-      .slice(0, 10);
-
-    const defaultWh =
-      warehouses.find(
-        (w) =>
-          normalize(w.warehouseName) === normalize('PianoBeauty') ||
-          w.warehouseName === 'Main Piano Warehouse',
-      ) || warehouses[0];
-    const initialWarehouseId = batch?.warehouseId || defaultWh?.warehouseId || '';
-
-    setError('');
-    setSelectedBatchId(batchId);
-    setReceivingBatchId(batchId);
-    setReceivingForm({
-      receivedDate: localToday,
-      notes: '',
-      warehouseId: initialWarehouseId ? String(initialWarehouseId) : '',
-      technicianId: '',
-    });
-    setIsReceivingModalOpen(true);
-
-    if (!batchDetails[batchId]) {
-      try {
-        const detail = await batchService.getById(batchId);
-        setBatchDetails((current) => ({ ...current, [batchId]: detail }));
-        setReceivingForm((current) => ({
-          ...current,
-          warehouseId: current.warehouseId || detail.warehouseId || defaultWh?.warehouseId || '',
-        }));
-      } catch (cause) {
-        setError(apiErrorMessage(cause, 'Không thể tải chi tiết đơn PO.'));
-      }
-    }
-  };
 
   const fetchInvoiceExchangeRate = async (dateStr) => {
     const requestId = ++invoiceExchangeRateRequestRef.current;
@@ -3211,102 +2983,6 @@ export default function SupplierBatchManagement() {
       });
     });
 
-  const saveReceivedInstrumentsToWarehouse = async (
-    items,
-    receivingCode,
-    invoiceNo,
-    rate = 165.0,
-  ) => {
-    const assignedItems = items.filter((item) => item.locationId);
-    if (assignedItems.length === 0) {
-      return [];
-    }
-    const masterData = await resolveReceivingMasterData(assignedItems, {
-      brandService,
-      instrumentTypeService,
-      instrumentModelService,
-    });
-    setBrands(masterData.brands);
-    setTypes(masterData.types);
-    setModels(masterData.models);
-    const createdInstruments = [];
-
-    for (let i = 0; i < masterData.items.length; i++) {
-      const { item: it, modelId, instrumentTypeId: typeId } = masterData.items[i];
-
-      // 4. Sinh mã kiểm kê & serial duy nhất
-      const dateCode = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-      const randSeq = Math.floor(1000 + Math.random() * 9000);
-      const invNumber = it.inventoryNumber || `INS-${dateCode}-${randSeq}-${i + 1}`;
-      const rawSerial = it.serialNo
-        ? String(it.serialNo).trim()
-        : `SN-${Date.now().toString().slice(-6)}-${i + 1}`;
-
-      // Quy đổi giá từ JPY (Yên) sang VND theo tỷ giá ngày invoice
-      const originalPriceJpy = Number(it.price || 0);
-      const priceVnd = Math.round(originalPriceJpy * rate);
-
-      const payload = {
-        inventoryNumber: invNumber,
-        instrumentTypeId: Number(typeId),
-        modelId: Number(modelId),
-        serialNumber: rawSerial,
-        year: Number(it.year) || null,
-        condition: ['New', 'Unrepairable'].includes(it.condition) ? it.condition : 'Used',
-        purchasePrice: priceVnd,
-        currentCostPrice: priceVnd,
-        locationId: Number(it.locationId),
-        notes: `Nhập kho từ phiếu ${receivingCode} (Invoice: ${invoiceNo || ''} | Giá gốc: ¥${originalPriceJpy.toLocaleString()} JPY | Tỷ giá: ${rate})`,
-      };
-
-      try {
-        const res = await instrumentService.create(payload);
-        const savedInst = res?.data || res;
-        if (!savedInst?.instrumentId) {
-          throw new Error('API không trả về mã đàn đã tạo');
-        }
-        createdInstruments.push(savedInst);
-        it.inventoryNumber = invNumber;
-        it.instrumentId = savedInst?.instrumentId;
-      } catch (instErr) {
-        const location = pianoAndAccessoryLocations.find(
-          (entry) => Number(entry.locationId) === Number(it.locationId),
-        );
-        const itemName = [it.maker, it.modelNo].filter(Boolean).join(' ') || rawSerial;
-        const locationName =
-          location?.locationCode || location?.locationName || `#${it.locationId}`;
-
-        // Chỉ sinh serial/mã kiểm kê khác khi API báo trùng dữ liệu (409).
-        // Không retry lỗi 500 vì lần ghi đầu có thể đã commit trước khi một
-        // truy vấn hậu xử lý thất bại, dẫn tới tạo trùng đàn.
-        if (instErr?.response?.status !== 409) {
-          throw new Error(
-            `Không thể lưu đàn "${itemName}" vào vị trí ${locationName}: ${apiErrorMessage(instErr, 'Lỗi lưu kho')}`,
-          );
-        }
-        console.warn('Lỗi lưu nhạc cụ ban đầu, thử với số serial biến thể:', instErr);
-        try {
-          payload.serialNumber = `${rawSerial}-${Math.floor(100 + Math.random() * 900)}`;
-          payload.inventoryNumber = `INS-${dateCode}-${randSeq}-${i + 1}-R`;
-          const retryRes = await instrumentService.create(payload);
-          const savedRetry = retryRes?.data || retryRes;
-          if (!savedRetry?.instrumentId) {
-            throw new Error('API không trả về mã đàn đã tạo');
-          }
-          createdInstruments.push(savedRetry);
-          it.inventoryNumber = payload.inventoryNumber;
-          it.instrumentId = savedRetry?.instrumentId;
-        } catch (retryErr) {
-          console.error('Lỗi retry tạo nhạc cụ:', retryErr);
-          throw new Error(
-            `Không thể lưu đàn "${itemName}" vào vị trí ${locationName}: ${apiErrorMessage(retryErr, apiErrorMessage(instErr, 'Lỗi lưu kho'))}`,
-          );
-        }
-      }
-    }
-
-    return createdInstruments;
-  };
 
   const handleConfirmCreateInvoiceReceiving = async (resolutionType = 'full') => {
     if (!invoiceForReceiving || isLoadingExchangeRate || isSubmittingReceiving) {
@@ -3885,7 +3561,7 @@ export default function SupplierBatchManagement() {
       }
 
       const itemNotesList = Object.entries(discrepancyItemNotes)
-        .filter(([_, note]) => note.trim() !== '')
+        .filter(([, note]) => note.trim() !== '')
         .map(([id, note]) => {
           const batchItem = po?.batchItems?.find((bi, idx) => String(bi.batchItemId || idx) === id);
           const model = models.find((m) => m.modelId === batchItem?.modelId);
@@ -3907,29 +3583,6 @@ export default function SupplierBatchManagement() {
     }
   };
 
-  const decideDiscrepancy = async (reportId, decision) => {
-    setLoading(true);
-    setError('');
-    try {
-      const result = await discrepancyService.decide(
-        reportId,
-        decision,
-        decision === 'AcceptActual'
-          ? 'Chấp nhận số lượng thực tế.'
-          : 'Yêu cầu giao bổ sung số lượng thiếu.',
-      );
-      setSuccessMessage(
-        decision === 'AcceptActual'
-          ? 'Đã chấp nhận sai lệch và cộng số lượng thực tế vào kho.'
-          : `Đã tạo PO bổ sung ${result.supplementalBatchCode}.`,
-      );
-      await loadData();
-    } catch (cause) {
-      setError(apiErrorMessage(cause, 'Không thể xử lý báo cáo sai lệch.'));
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const handleSendOrder = async (batchId) => {
     const confirmed = await modal.confirm({
@@ -3984,15 +3637,6 @@ export default function SupplierBatchManagement() {
   const resolveSparePart = (item) =>
     sparePartById.get(String(item.sparePartId)) ||
     sparePartByName.get(normalize(item.partName || item.instrumentName));
-  const defaultWarehouse =
-    warehouses.find(
-      (w) =>
-        normalize(w.warehouseName) === normalize('PianoBeauty') ||
-        w.warehouseName === 'Main Piano Warehouse',
-    ) || warehouses[0];
-  const defaultWarehouseId = defaultWarehouse?.warehouseId
-    ? String(defaultWarehouse.warehouseId)
-    : '';
   const selectedWarehouse = warehouses.find(
     (item) => item.warehouseId === selectedBatch?.warehouseId,
   );
@@ -4026,12 +3670,6 @@ export default function SupplierBatchManagement() {
     (detailItemsSafePage - 1) * DETAIL_ITEMS_PAGE_SIZE,
     detailItemsSafePage * DETAIL_ITEMS_PAGE_SIZE,
   );
-  const receivingIsMatched =
-    Boolean(selectedReceivingDetail?.quantityComparisons?.length) &&
-    selectedReceivingDetail.quantityComparisons.every((item) => item.status === 'Matched');
-  const unexpectedModels = models.filter(
-    (model) => Number(model.instrumentTypeId) === Number(unexpectedItemDraft.instrumentTypeId),
-  );
   const knownReceivingNames = [
     ...new Set(
       [
@@ -4052,277 +3690,7 @@ export default function SupplierBatchManagement() {
   };
   const formatPrice = (value) =>
     Number.isFinite(Number(value)) ? new Intl.NumberFormat('vi-VN').format(Number(value)) : '-';
-  const visibleInstruments = batchItemsList.filter((item) => {
-    const model = models.find((m) => m.modelId === item.modelId);
-    return (
-      (!typeFilter || item.instrumentTypeId === Number(typeFilter)) &&
-      (!brandFilter || model?.brand?.brandId === Number(brandFilter)) &&
-      (!statusFilter || item.condition === statusFilter) &&
-      (!query ||
-        [item.serialNumber, model?.modelName].some((value) =>
-          value?.toLowerCase().includes(query.toLowerCase()),
-        ))
-    );
-  });
 
-  const renderBatchTree = (b, level = 0, rootIndex = null) => {
-    const receivingRecord = receivingRecords.find(
-      (record) => Number(record.batchId) === Number(b.batchId),
-    );
-    const hasReceivingRecord = Boolean(receivingRecord);
-    const isCancelled = ['Cancelled', 'Canceled'].includes(b.status);
-    const isPendingSend =
-      !isCancelled && ['PendingSend', 'Draft', 'Pending'].includes(b.status || 'PendingSend');
-    const isDelivering = !isCancelled && ['Delivering', 'AwaitingDelivery'].includes(b.status);
-    const isAwaitingReceiving =
-      !isCancelled && (b.status === 'AwaitingReceiving' || (hasReceivingRecord && isDelivering));
-    const isReceived = hasReceivingRecord || b.status === 'Received' || b.receivedDate;
-
-    let displayStatus = purchaseOrderStatusLabels[b.status] || b.status || 'Chờ gửi đơn';
-    if (isCancelled) {
-      displayStatus = 'Hủy bỏ';
-    } else if (isAwaitingReceiving) {
-      displayStatus = 'Chờ nhập kho';
-    } else if (isPendingSend) {
-      displayStatus = 'Chờ gửi đơn';
-    } else if (isDelivering) {
-      displayStatus = 'Đang giao';
-    }
-
-    const badgeClass = isCancelled
-      ? 'sbm-badge-red'
-      : b.status === 'Completed'
-        ? 'sbm-badge-green'
-        : isAwaitingReceiving
-          ? 'sbm-badge-yellow'
-          : isDelivering
-            ? 'sbm-badge-purple'
-            : isPendingSend
-              ? 'sbm-badge-blue'
-              : [
-                    'PartiallyReceived',
-                    'Inspecting',
-                    'WaitingSupplemental',
-                    'PendingSupplementalPO',
-                  ].includes(b.status)
-                ? 'sbm-badge-purple'
-                : 'sbm-badge-gray';
-
-    const batchDetail = batchDetails[b.batchId];
-    const batchItemsForQty = batchDetail?.batchItems || [];
-    const instrumentQty =
-      batchItemsForQty.reduce(
-        (sum, item) => sum + (!isSparePartBatchItem(item) ? Number(item.quantity || 0) : 0),
-        0,
-      ) ||
-      batchDetail?.instrumentCount ||
-      b.instrumentCount ||
-      0;
-    const partQty =
-      batchItemsForQty.reduce(
-        (sum, item) => sum + (isSparePartBatchItem(item) ? Number(item.quantity || 0) : 0),
-        0,
-      ) ||
-      batchDetail?.sparePartCount ||
-      b.sparePartCount ||
-      0;
-
-    const childBatches = batches.filter(
-      (child) => Number(child.parentBatchId) === Number(b.batchId),
-    );
-    const isRoot = level === 0;
-    const isCollapsed = collapsedBatchIds.has(b.batchId);
-
-    return (
-      <Fragment key={`batch-${b.batchId}`}>
-        <tr
-          className={`${selectedBatchId === b.batchId ? 'active-row' : ''} ${!isRoot ? 'sbm-child-row' : ''}`}
-          onClick={() => setSelectedBatchId(b.batchId)}
-          style={{
-            cursor: 'pointer',
-            background: !isRoot ? (level % 2 === 1 ? '#faf5ff' : '#f5f3ff') : undefined,
-          }}
-        >
-          <td
-            className="sbm-text-muted"
-            style={
-              !isRoot ? { textAlign: 'center', color: '#8b5cf6', fontWeight: 'bold' } : undefined
-            }
-          >
-            {isRoot ? rootIndex : '↳'}
-          </td>
-          <td>
-            {isRoot ? (
-              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                <div
-                  className={
-                    selectedBatchId === b.batchId
-                      ? 'sbm-status-dot active'
-                      : 'sbm-status-dot inactive'
-                  }
-                ></div>
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <div className="sbm-text-bold">{b.batchCode}</div>
-                    {childBatches.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={(e) => toggleBatchCollapse(b.batchId, e)}
-                        style={{
-                          background: isCollapsed ? '#fef3c7' : '#ede9fe',
-                          border: `1px solid ${isCollapsed ? '#fcd34d' : '#ddd6fe'}`,
-                          borderRadius: '4px',
-                          cursor: 'pointer',
-                          width: '22px',
-                          height: '22px',
-                          padding: 0,
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          color: isCollapsed ? '#b45309' : '#6d28d9',
-                        }}
-                        title={
-                          isCollapsed
-                            ? `Mở rộng (${childBatches.length} đơn PO con)`
-                            : 'Thu gọn đơn PO con'
-                        }
-                      >
-                        {isCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
-                      </button>
-                    )}
-                  </div>
-                  {receivingRecord && (
-                    <div className="sbm-receiving-code">{receivingRecord.receivingCode}</div>
-                  )}
-                </div>
-              </div>
-            ) : (
-              <div
-                style={{
-                  display: 'flex',
-                  gap: '8px',
-                  alignItems: 'center',
-                  paddingLeft: `${12 + (level - 1) * 20}px`,
-                }}
-              >
-                <span style={{ color: '#8b5cf6', fontWeight: 'bold' }}>↳</span>
-                <span
-                  className="sbm-badge sbm-badge-purple"
-                  style={{ fontSize: '11px', padding: '2px 6px', whiteSpace: 'nowrap' }}
-                >
-                  {level > 1 ? `PO bổ sung #${level}` : 'PO bổ sung'}
-                </span>
-                <div>
-                  <div
-                    className="sbm-text-bold"
-                    style={{ color: '#6d28d9' }}
-                  >
-                    {b.batchCode}
-                  </div>
-                  {receivingRecord && (
-                    <div className="sbm-receiving-code">{receivingRecord.receivingCode}</div>
-                  )}
-                </div>
-              </div>
-            )}
-          </td>
-          <td>
-            <span className="sbm-badge sbm-badge-purple">
-              {suppliers.find((s) => s.supplierId === b.supplierId)?.supplierName || '-'}
-            </span>
-          </td>
-          <td className="sbm-text-bold">
-            <span style={{ color: '#0f172a' }}>{instrumentQty} đàn</span> <span style={{ color: '#94a3b8', margin: '0 4px' }}>&amp;</span> <span style={{ color: '#0f172a' }}>{partQty} linh kiện</span>
-          </td>
-          <td>
-            <span className={`sbm-badge ${badgeClass}`}>{displayStatus}</span>
-          </td>
-          <td>{formatDate(getItemCreatedDate(b, 'batch'))}</td>
-          <td>{formatDate(getItemUpdatedDate(b, 'batch'))}</td>
-          <td className="sbm-actions-cell">
-            <div className="sbm-table-actions">
-              <button
-                type="button"
-                className="sbm-btn sbm-btn-outline sbm-table-btn"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  navigate(`/supplier-batch-management/orders/${b.batchId}`);
-                }}
-              >Xem chi tiết</button>
-              <button
-                type="button"
-                className="sbm-btn sbm-btn-outline sbm-table-btn export-file-button export-file-green"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  batchService
-                    .exportExcel(b.batchId, `${b.batchCode}.xls`)
-                    .catch((cause) => setError(apiErrorMessage(cause, 'Không thể xuất Excel.')));
-                }}
-              >
-                <Download size={14} /> Excel</button>
-              {isPendingSend && (
-                <>
-                  <button
-                    type="button"
-                    className="sbm-btn sbm-btn-primary sbm-table-btn"
-                    onClick={(event) => {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      handleSendOrder(b.batchId);
-                    }}
-                  >
-                    Gửi đơn
-                  </button>
-                  <button
-                    type="button"
-                    className="sbm-btn sbm-table-btn"
-                    style={{ background: '#fee2e2', color: '#b91c1c', border: '1px solid #fca5a5' }}
-                    onClick={(event) => {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      handleCancelOrder(b.batchId);
-                    }}
-                  >
-                    Hủy đơn
-                  </button>
-                </>
-              )}
-              {isDelivering && !hasReceivingRecord && (
-                <button
-                  type="button"
-                  className="sbm-btn sbm-btn-primary sbm-table-btn"
-                  onClick={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    openReceivingModal(b.batchId);
-                  }}
-                >
-                  Tạo Phiếu Nhập Kho
-                </button>
-              )}
-              {hasReceivingRecord && receivingRecord && (
-                <button
-                  type="button"
-                  className="sbm-btn sbm-btn-primary sbm-table-btn"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    navigate(
-                      `/supplier-batch-management?tab=receiving&receivingId=${encodeURIComponent(receivingRecord.receivingRecordId)}`,
-                    );
-                  }}
-                >
-                  Xem phiếu nhập
-                </button>
-              )}
-            </div>
-          </td>
-        </tr>
-
-        {/* Đệ quy hiển thị các đơn PO bổ sung con */}
-        {!isCollapsed && childBatches.map((childBatch) => renderBatchTree(childBatch, level + 1))}
-      </Fragment>
-    );
-  };
 
   const ReceivingList = isMobileReceivingList ? 'div' : 'table';
   const ReceivingListBody = isMobileReceivingList ? 'div' : 'tbody';
@@ -10174,7 +9542,7 @@ export function PurchaseOrderCreate() {
   const [brands, setBrands] = useState([]);
   const [models, setModels] = useState([]);
   const [types, setTypes] = useState([]);
-  const [warehouses, setWarehouses] = useState([]);
+  const [, setWarehouses] = useState([]);
   const [spareParts, setSpareParts] = useState([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);

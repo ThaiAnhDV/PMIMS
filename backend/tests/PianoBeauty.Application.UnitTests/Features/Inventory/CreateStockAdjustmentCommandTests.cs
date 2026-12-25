@@ -34,6 +34,8 @@ public sealed class CreateStockAdjustmentCommandTests
 
     public CreateStockAdjustmentCommandTests()
     {
+        _uow.Setup(u => u.ExecuteInTransactionAsync(It.IsAny<Func<CancellationToken, Task>>(), It.IsAny<CancellationToken>()))
+            .Returns((Func<CancellationToken, Task> operation, CancellationToken ct) => operation(ct));
         _uow.Setup(u => u.Instruments).Returns(_instruments.Object);
         _uow.Setup(u => u.StockAdjustments).Returns(_adjustments.Object);
         _uow.Setup(u => u.InventoryTransactions).Returns(_transactions.Object);
@@ -122,6 +124,7 @@ public sealed class CreateStockAdjustmentCommandTests
     [Theory]
     [InlineData("Sold")]
     [InlineData("Scrapped")]
+    [InlineData("Lost")]
     [InlineData("Dispatching")]
     public async Task Handle_TerminalInstrumentStatus_Returns409(string status)
     {

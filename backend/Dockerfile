@@ -51,6 +51,9 @@ RUN mkdir -p /app/App_Data/commercial-invoice-files /app/App_Data/sales-contract
 USER app
 EXPOSE 8080
 
+HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --retries=3 \
+    CMD wget -q -O /dev/null "http://127.0.0.1:${PORT:-8080}/health" || exit 1
+
 # Apply every pending EF migration before accepting traffic. The bundle reads
 # ConnectionStrings__DefaultConnection from Railway's environment variables.
 # The API starts only after the schema update succeeds.

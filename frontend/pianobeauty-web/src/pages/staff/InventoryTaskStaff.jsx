@@ -11,11 +11,8 @@ import {
   PackageCheck,
   MapPin,
   CalendarDays,
-  Warehouse,
-  Check,
   X,
   AlertCircle,
-  FileText,
   Boxes,
   Music,
   User,
@@ -735,18 +732,6 @@ export default function InventoryTaskStaff() {
   };
 
   // Handlers for spare part location & containers
-  const setLocationNote = (locId, note) => {
-    if (isReadOnly) {
-      return;
-    }
-    setLocationSummaries((prev) => ({
-      ...prev,
-      [locId]: {
-        ...(prev[locId] || {}),
-        note,
-      },
-    }));
-  };
 
   const setContainerStatus = (containerId, status, expectedQuantity, accessory = false) => {
     if (isReadOnly) {

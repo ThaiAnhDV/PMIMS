@@ -9,8 +9,6 @@ import {
   ChartNoAxesColumn,
   CheckCircle2,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   ClipboardCheck,
   Download,
   RefreshCw,
@@ -312,9 +310,6 @@ export default function ReportManagement() {
   const activityStart = (currentActivityPage - 1) * activityPageSize;
   const activityEnd = Math.min(activityStart + activityPageSize, filteredActivityRows.length);
   const activityRows = filteredActivityRows.slice(activityStart, activityEnd);
-  const activityPages = Array.from({ length: activityPageCount }, (_, index) => index + 1).filter(
-    (page) => page === 1 || page === activityPageCount || Math.abs(page - currentActivityPage) <= 1,
-  );
   const changeActivityPage = (nextPage) => {
     setActivityPage(nextPage);
     activityHeadingRef.current?.scrollIntoView({ block: 'start' });

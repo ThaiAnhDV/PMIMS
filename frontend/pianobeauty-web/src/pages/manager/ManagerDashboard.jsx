@@ -5,7 +5,6 @@ import {
   Package,
   Wrench,
   ClipboardCheck,
-  ShoppingCart,
   TrendingUp,
   TrendingDown,
   AlertTriangle,

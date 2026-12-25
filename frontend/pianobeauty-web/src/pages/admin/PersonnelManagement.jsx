@@ -5,7 +5,6 @@ import { useNavigate } from 'react-router-dom';
 import { getCurrentUser } from '../../api/authStorage.js';
 import userService from '../../api/userService.js';
 import { apiErrorMessage } from '../../api/apiError.js';
-import modal from '../../services/modalService.js';
 
 import {
   Users,
@@ -15,12 +14,8 @@ import {
   X,
   Pencil,
   Save,
-  Mail,
-  Phone,
-  MapPin,
   Download,
   Plus,
-  DollarSign,
   Eye,
   UserRoundX,
   UserRoundCheck,
@@ -304,29 +299,6 @@ export default function PersonnelPage() {
     URL.revokeObjectURL(url);
   };
 
-  const handleResetPassword = async (userId) => {
-    try {
-      const confirmed = await modal.confirm({
-        title: 'Cấp lại mật khẩu',
-        message: 'Bạn có chắc chắn muốn cấp lại mật khẩu cho người dùng này?',
-        variant: 'warning',
-        confirmText: 'Cấp lại mật khẩu',
-      });
-      if (confirmed) {
-        const result = await userService.resetPassword(userId);
-        await modal.alert(
-          `Mật khẩu mới đã được tạo:\n\n${result.newPassword}\n\nVui lòng cung cấp mật khẩu này cho người dùng.`,
-          'Cấp lại mật khẩu thành công',
-          { variant: 'success' },
-        );
-        loadStaff();
-      }
-    } catch (error) {
-      await modal.alert('Lỗi khi cấp lại mật khẩu: ' + apiErrorMessage(error), 'Lỗi', {
-        variant: 'danger',
-      });
-    }
-  };
 
   const openAddModal = () => {
     setSelectedStaff(null);

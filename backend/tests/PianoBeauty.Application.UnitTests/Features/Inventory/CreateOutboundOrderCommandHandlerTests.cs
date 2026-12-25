@@ -80,6 +80,28 @@ public class CreateOutboundOrderCommandHandlerTests
             _users.Object);
     }
 
+    [Fact]
+    public async Task Handle_WhenSalesOrderCreatorWasDeleted_ReturnsUnauthorizedWithoutReservingStock()
+    {
+        var instrument = CreateInstrument();
+        ArrangeStock(instrument);
+        _users.Setup(users => users.GetByIdAsync(5, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((User?)null);
+
+        var command = new CreateOutboundOrderCommand(new()
+        {
+            CustomerName = "Customer",
+            Items = [new() { InstrumentId = instrument.InstrumentId, Quantity = 1, SalePrice = 100 }]
+        });
+        var result = await _handler.Handle(command, CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.StatusCode.Should().Be(401);
+        instrument.Status.Should().Be("Available");
+        _orders.Verify(orders => orders.AddAsync(It.IsAny<OutboundOrder>(), It.IsAny<CancellationToken>()), Times.Never);
+        _uow.Verify(unit => unit.ExecuteInTransactionAsync(It.IsAny<Func<CancellationToken, Task>>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     private void ArrangeStock(params Instrument[] stock)
     {
         _instruments.Setup(repository => repository.GetByIdAsync(It.IsAny<long>()))

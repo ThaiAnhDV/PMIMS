@@ -276,7 +276,7 @@ public class WarehouseLocationRepository : IWarehouseLocationRepository
                 SparePartId = l.SparePartId,
                 PartName = l.SparePart.PartName,
                 PartCode = l.SparePart.PartCode,
-                ContainerName = l.ContainerName,
+                ContainerName = l.ContainerName ?? string.Empty,
                 Unit = l.SparePart.Unit,
                 StockAdjustments = adjustments.Where(a => a.SparePartLotId == l.SparePartLotId).ToList(),
                 BoxCode = boxCode,

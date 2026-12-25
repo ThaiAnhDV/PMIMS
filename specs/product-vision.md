@@ -1,166 +1,48 @@
-# Product Vision — PMIMS (PianoBeauty Musical Instrument Inventory Management System)
+# Phạm vi sản phẩm PMIMS
 
-> Canonical sources: `README.md`, `doc_raw/Report-1_Project Introduction.md`, `doc_raw/Report-3_Software Requirement Specification.md`, `doc_raw/Diagrams.json`.
+Đối chiếu với code tại commit `d7c948a` trên `chore/frontend-unused`. Tài liệu mô tả chức năng hiện có. Các chỉ tiêu tốc độ, độ chính xác OCR và tải đồng thời cần phép đo riêng trước khi ghi nhận là kết quả đạt được.
 
-## 1. Product name
+## Mục tiêu
 
-| Field | Value |
+PMIMS là ứng dụng web nội bộ của PianoBeauty để quản lý từng cây đàn, nhập hàng, vị trí kho, bán và giao hàng, sửa chữa, hậu mãi và thu chi. Mỗi cây đàn có mã tồn kho, serial khi có, model, tình trạng, trạng thái và lịch sử nghiệp vụ.
+
+## Người dùng
+
+Code hỗ trợ năm mã vai trò đăng nhập `BUSINESS_OWNER`, `ADMIN`, `SALE_STAFF`, `WAREHOUSE_STAFF`, `REPAIR_TECHNICIAN`. Quyền cụ thể còn phụ thuộc permission của role và kiểm tra nghiệp vụ trong từng handler. [Vai trò và phân quyền](user-roles.md)
+
+## Phạm vi đang có
+
+| Nhóm | Chức năng |
 |---|---|
-| English name | PianoBeauty Musical Instrument Inventory Management System |
-| Vietnamese name | Hệ thống Quản lý Kho Nhạc cụ PianoBeauty |
-| Acronym (official) | **PMIMS** |
-| Acronym (in source diagrams) | **PIWMS** (used in `Diagrams.json` Feature Tree / Architecture pages) |
-| Project code | `PMIMS` |
-| Group | `SEP490-G99` |
-| Application type | Internal Web Application |
-| Status | Capstone project |
+| Danh mục | Hãng, loại đàn, model, nhà cung cấp, kho, vị trí, sơ đồ kho, phụ kiện và linh kiện |
+| Nhập hàng | Import Sales Contract và Commercial Invoice, xem và sửa bản nháp, kiểm tra serial, lưu file gốc, nhận thực tế, xử lý thiếu bằng khấu trừ hoặc giao bù, chốt phiếu nhập |
+| Tồn kho | Tra cứu từng đàn, điều chuyển, sắp xếp kho thủ công và xem trước/áp dụng đề xuất, lịch sử giao dịch, báo mất/hỏng và duyệt điều chỉnh |
+| Bán và giao hàng | Chọn đàn theo điều kiện xuất/FIFO, giữ hàng, lấy hàng, sửa trước xuất, bàn giao và chốt xuất, theo dõi giao hàng và thanh toán |
+| Sửa chữa | Phân công và hạn xử lý, báo cáo kỹ thuật, yêu cầu/xuất/sử dụng/trả linh kiện, duyệt kết quả, sửa lại và thanh lý |
+| Hậu mãi | Sửa tận nơi, bảo hành, nhận hàng trả, sửa hàng trả và cất lại kho, xác nhận hoàn tiền theo nghiệp vụ |
+| Kiểm kê | Giao nhiệm vụ, kiểm đếm, báo cáo, duyệt và cập nhật tồn kho, gia hạn nhiệm vụ |
+| Thu chi | Nguồn tiền, cấu hình lương, bảng lương, khoản thu/chi và báo cáo liên quan đơn hàng |
+| Tài khoản | Đăng nhập JWT, hồ sơ cá nhân, đổi/quên/đặt lại mật khẩu, quản lý user, role, permission và nhóm quyền |
+| Thông báo | Socket.IO chuyển tín hiệu thay đổi từ backend tới các phiên trình duyệt đã xác thực |
 
-> The two acronyms refer to the **same** system. This document uses **PMIMS** as the official name; **PIWMS** is mentioned only when referencing source diagrams.
+## Ranh giới triển khai
 
-## 2. Vision statement
+- Luồng nhập hiện hành dựa trên Contract/Invoice. Các endpoint nguồn lô Batch/PO và giá bán theo phiên bản đã ngừng sử dụng trả `410`.
+- Giá bán đang có màn hình và API theo model/tình trạng. Việc còn entity hoặc bảng lịch sử trong code không đồng nghĩa có một luồng giao diện đang sử dụng.
+- Thu chi nội bộ được triển khai qua nhóm `accounting`. Phạm vi này chưa xác lập hệ thống sổ cái tổng hợp hay CRM đầy đủ.
+- PDF.js, OCR Tesseract và rà soát bản nháp chạy ở frontend. OCR cung cấp dữ liệu để người dùng đối chiếu và chỉnh sửa trước khi lưu.
+- Thông số benchmark cũ chỉ có giá trị trên bộ mẫu và môi trường ghi trong từng đặc tả OCR.
 
-Provide PianoBeauty with a **centralized, traceable, instrument-level warehouse management system** that replaces fragmented spreadsheet-based tracking with a single source of truth for new instruments, used pianos, spare parts, repairs, and quality inspections.
+## Kiến trúc và vận hành hiện tại
 
-The system is designed around a **traceable instrument-level inventory lifecycle**, with particular emphasis on:
+Backend ASP.NET Core 8 tổ chức thành API, Application, Domain, Infrastructure. Application dùng MediatR; Infrastructure dùng EF Core/Pomelo và MySQL 8. Frontend React/Vite nằm trong `frontend/pianobeauty-web`. Dịch vụ Node Socket.IO chạy riêng.
 
-- used-piano refurbishment;
-- spare-part consumption during repair;
-- FIFO-based inventory issuing;
-- inventory aging and slow-moving stock;
-- warehouse / location tracking;
-- inventory adjustment and auditability;
-- operational and management reporting;
-- role-based access control.
+Docker Compose chạy `db`, `api`, `realtime`, `web`. Cả bốn có healthcheck. API áp dụng migration trước khi nhận HTTP; web chờ API và realtime healthy. MySQL và file upload dùng named volume. Cấu hình Compose hiện bind cổng vào loopback và dùng URL frontend local. [Hướng dẫn chạy](../README.md)
 
-## 3. Business problems the system addresses
+## Nguồn đối chiếu
 
-### 3.1 Problem 1 — Revenue & cost leakage from inaccurate spare-part consumption during repairs
-
-Source: sheet `ChiPhiSuaChua` (snapshot 08/2026, unchanged).
-
-| Metric | Value |
-|---|---|
-| Used pianos received for repair in August | 45 units |
-| Required at least one spare part | 36 units (80 %) |
-| Average spare parts per repair | ~3.94 |
-| Repairs with discrepancy between expected and actual spare-part usage | 4 / 36 (11.1 %) |
-| Average discrepancy value | ~369,197 VND / repair |
-| Estimated monthly loss | ~1,476,787 VND |
-| Additional impact | Repair cost-of-goods is understated, phantom spare-part stock is overstated, causing surprise stock-outs during peak repair periods. |
-
-**System response.** Spare-part consumption is treated as a first-class inventory transaction that is bound directly to a specific repair order, with planned vs. actual comparison and tolerance-based abnormal-consumption detection (FE-12).
-
-### 3.2 Problem 2 — Old inventory remains in stock because FIFO is not systematically enforced
-
-Source: sheet `TuoiTonKho` (cut-off 13/09/2026).
-
-| Bucket | Units | Share |
-|---|---:|---:|
-| New instruments (avg. 49 days in stock) | 110 | 44.0 % |
-| Used pianos (avg. 131 days in stock) | 140 | 56.0 % |
-
-| Used-piano aging bucket | Units | Share |
-|---|---:|---:|
-| 0 – 60 days (healthy rotation) | 52 | 37.1 % |
-| 61 – 120 days (normal cycle) | 32 | 22.9 % |
-| 121 – 180 days (slow-moving threshold) | 18 | 12.9 % |
-| > 180 days (over threshold, target ≤ 180) | 38 | 27.1 % |
-
-| Metric | Value |
-|---|---|
-| Capital locked in over-threshold units (~7,900,000 VND / unit, 38 units) | ~300,400,000 VND |
-| Share of total inventory value | ~16.6 % |
-| Oldest unit | Yamaha U3H, serial #2109435, received 29/08/2025, 380 days in stock |
-| FIFO failure example | Piano A (Yamaha U1M #3049182, 205 days, Bay A-02) is consistently bypassed in favor of Piano B (Yamaha U1M #3218744, 69 days, Bay A-02) because Piano B is closer to the exit; staff pick whichever is closer. |
-
-**System response.** FIFO recommendation at outbound (F5.2), automatic inventory-age calculation (F5.3), aging classification (F5.4), and aging alerts (F5.5) force oldest-qualifying-first issuing.
-
-## 4. Target users
-
-| Role | High-level responsibility |
-|---|---|
-| Admin | System administration: user accounts, roles, permissions, configuration, monitoring. |
-| Business Owner | High-level dashboards, reports, purchase-proposal approval. |
-| Warehouse Manager | Inventory control, adjustment approval, thresholds, repair assignment, operational reports. |
-| Warehouse Staff | Receiving, inspection, stocktaking, discrepancy reporting. |
-| Repair Technician | Diagnosis, repair execution, spare-part usage, status updates, quality inspection. |
-
-Detailed responsibilities are in `specs/user-roles.md`.
-
-## 5. In-scope inventory flows
-
-- receiving new musical instruments;
-- receiving used pianos;
-- inspecting received instruments;
-- storing instruments in warehouse locations;
-- issuing and transferring inventory;
-- repairing / refurbishing used pianos;
-- consuming spare parts during repair;
-- performing post-repair quality inspection;
-- returning repaired instruments to saleable inventory;
-- conducting stocktaking and inventory reconciliation;
-- monitoring inventory aging and FIFO priority;
-- generating operational and management reports.
-
-## 6. Replacement / scope exclusions (v1)
-
-The first release **does not** replace PianoBeauty's entire business system. Excluded from v1:
-
-- full sales and CRM management;
-- comprehensive accounting / general ledger;
-- public e-commerce / customer portal;
-- automated acoustic / mechanical piano diagnosis;
-- AI-based repair-cost or spare-part estimation;
-- multi-company / multi-tenant architecture;
-- direct supplier ERP / API integration;
-- IoT, RFID and robotic stock detection.
-
-## 7. Success criteria (project objectives, from `Report-2_Project Management Plan.md`)
-
-| # | Metric | Unit | Target |
-|---|---|---|---|
-| 1 | Effort usage | person-day | ≤ 240 |
-| 2 | Review defects | defects | 0 critical defects open at each baseline |
-| 3 | Unit-test defects | defects | 0 critical defects open at iteration exit |
-| 4 | Integration-test defects | defects | 0 critical defects open at iteration exit |
-| 5 | System-test defects | defects | 0 critical defects open at release |
-| 6 | Acceptance-test defects | defects | 0 critical defects open at final acceptance |
-| 7 | Timeliness | % | ≥ 90 % on-time deliverables |
-| 8 | Requirement completeness | % | 100 % of approved requirements traced and tested |
-| 9 | Critical NFR coverage | % | 100 % of critical performance and security NFRs verified |
-
-## 8. Quality / NFR targets (from `Report-3` §IV)
-
-| Operation | Target |
-|---|---:|
-| Standard page load | ≤ 2 s |
-| Normal create / update acknowledgement | ≤ 2 s |
-| Standard inventory search | ≤ 2 s |
-| Standard report generation | ≤ 5 s |
-| Inventory dashboard load | ≤ 3 s |
-| Concurrent users | up to 50 |
-
-| Usability metric | Target |
-|---|---|
-| Page navigation | ≤ 3 steps to any major function |
-| Receiving transaction | ≤ 3 minutes after basic training |
-| Basic training | ≤ 2 hours |
-
-## 9. Constraints
-
-- Schedule: 14 weeks (Stage 1 → Stage 6, three implementation iterations).
-- Team: 5 student members + 1 supervisor (lecturer not counted in development capacity).
-- Capacity: 80 % effective (20 % buffer for meetings, reviews, unplanned work).
-- Browser: latest stable Chrome, Edge, and other modern browsers; desktop / laptop first.
-- Hardware: barcode scanner allowed; RFID / robotic automation excluded.
-
-## 10. Reference index
-
-| Source | Used for |
-|---|---|
-| `README.md` | Project overview, goals, features, roles, architecture, NFR. |
-| `doc_raw/Report-1_Project Introduction.md` | Business problems, proposed solution, scope, exclusions. |
-| `doc_raw/Report-2_Project Management Plan.md` | Schedule, iterations, capacity, project objectives. |
-| `doc_raw/Report-3_Software Requirement Specification.md` | Actors, use cases, permissions, business rules, system messages, NFR, background jobs, external APIs. |
-| `doc_raw/Report-4_Software Design Specification.md` | Architecture components, package descriptions, design intent (template residue excluded). |
-| `doc_raw/Diagrams.json` | Context, ERD, swimlane, feature tree, UC, screen flow, software architecture, package diagrams. |
+- [API hiện hành](api-contracts.md)
+- [Chức năng và luồng nghiệp vụ](features.md)
+- [Mô hình miền](domains.md)
+- [Điểm vào backend](../backend/PianoBeauty.API/Program.cs)
+- [Điều hướng frontend](../frontend/pianobeauty-web/src/App.jsx)

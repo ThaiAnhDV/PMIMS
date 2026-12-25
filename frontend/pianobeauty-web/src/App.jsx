@@ -1,47 +1,46 @@
+import { lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, Outlet, useSearchParams } from 'react-router-dom';
 import Login from './pages/login/login';
 import ErrorBoundary from './components/ErrorBoundary';
-import PersonnelManagement from './pages/admin/PersonnelManagement';
-import Dashboard from './pages/admin/Dashboard';
-import ForgotPassword from './pages/login/ForgotPassword';
-import ResetPassword from './pages/login/ResetPassword';
-import VerifyOTP from './pages/login/VerifyOTP';
-import WarehouseLocation from './pages/admin/WarehouseLocation';
-import WarehouseManagement from './pages/admin/WarehouseManagement';
-import InstrumentManagement from './pages/admin/InstrumentManagement';
-import MasterData from './pages/admin/MasterData';
-import SupplierManagement from './pages/admin/SupplierManagement';
-import SupplierBatchManagement, {
-  PurchaseOrderCreate,
-} from './pages/admin/SupplierBatchManagement';
-import PurchaseOrderDetail from './pages/admin/PurchaseOrderDetail';
-import ReceivingRecordDetail from './pages/admin/ReceivingRecordDetail';
-import RepairManagement from './pages/admin/RepairManagement';
-import RepairDetail from './pages/admin/RepairDetail';
-import RepairOrderCreate from './pages/admin/RepairOrderCreate';
-import ReportManagement from './pages/admin/ReportManagement';
-import OutboundOrderManagement from './pages/admin/OutboundOrderManagement';
-import OutboundOrderCreate from './pages/admin/OutboundOrderCreate';
-import OutboundOrderDetail from './pages/admin/OutboundOrderDetail';
-import RepairTaskStaff from './pages/staff/RepairTaskStaff';
-import ManagerDashboard from './pages/manager/ManagerDashboard';
-import ProfileManagement from './pages/ProfileManagement';
-import PasswordResetRequests from './pages/admin/PasswordResetRequests';
 import GlobalModal from './components/common/GlobalModal';
 import { hasSession, getCurrentUser } from './api/authService';
 
-import InventoryTaskAssignment from './pages/manager/InventoryTaskAssignment';
-import InventoryTaskStaff from './pages/staff/InventoryTaskStaff';
-import WarehouseTransferTasks from './pages/staff/WarehouseTransferTasks';
-import InventoryGroups from './pages/business/InventoryGroups';
-import Accounting from './pages/business/Accounting';
-import DispatchOrders from './pages/business/DispatchOrders';
-import AfterSales from './pages/business/AfterSales';
-import ReturnStorage from './pages/staff/ReturnStorage';
-import SparePartManagement from './pages/admin/SparePartManagement';
-import AccessoryManagement from './pages/admin/AccessoryManagement';
-import PermissionManagement from './pages/admin/PermissionManagement';
-import PermissionGroupManagement from './pages/admin/PermissionGroupManagement';
+const LandingPage = lazy(() => import('./pages/LandingPage'));
+const PersonnelManagement = lazy(() => import('./pages/admin/PersonnelManagement'));
+const Dashboard = lazy(() => import('./pages/admin/Dashboard'));
+const ForgotPassword = lazy(() => import('./pages/login/ForgotPassword'));
+const ResetPassword = lazy(() => import('./pages/login/ResetPassword'));
+const VerifyOTP = lazy(() => import('./pages/login/VerifyOTP'));
+const WarehouseLocation = lazy(() => import('./pages/admin/WarehouseLocation'));
+const InstrumentManagement = lazy(() => import('./pages/admin/InstrumentManagement'));
+const MasterData = lazy(() => import('./pages/admin/MasterData'));
+const SupplierManagement = lazy(() => import('./pages/admin/SupplierManagement'));
+const SupplierBatchManagement = lazy(() => import('./pages/admin/SupplierBatchManagement'));
+const PurchaseOrderCreate = lazy(() => import('./pages/admin/SupplierBatchManagement').then((module) => ({ default: module.PurchaseOrderCreate })));
+const PurchaseOrderDetail = lazy(() => import('./pages/admin/PurchaseOrderDetail'));
+const ReceivingRecordDetail = lazy(() => import('./pages/admin/ReceivingRecordDetail'));
+const RepairManagement = lazy(() => import('./pages/admin/RepairManagement'));
+const RepairDetail = lazy(() => import('./pages/admin/RepairDetail'));
+const RepairOrderCreate = lazy(() => import('./pages/admin/RepairOrderCreate'));
+const ReportManagement = lazy(() => import('./pages/admin/ReportManagement'));
+const OutboundOrderManagement = lazy(() => import('./pages/admin/OutboundOrderManagement'));
+const OutboundOrderCreate = lazy(() => import('./pages/admin/OutboundOrderCreate'));
+const OutboundOrderDetail = lazy(() => import('./pages/admin/OutboundOrderDetail'));
+const RepairTaskStaff = lazy(() => import('./pages/staff/RepairTaskStaff'));
+const ManagerDashboard = lazy(() => import('./pages/manager/ManagerDashboard'));
+const ProfileManagement = lazy(() => import('./pages/ProfileManagement'));
+const PasswordResetRequests = lazy(() => import('./pages/admin/PasswordResetRequests'));
+
+const InventoryTaskAssignment = lazy(() => import('./pages/manager/InventoryTaskAssignment'));
+const InventoryTaskStaff = lazy(() => import('./pages/staff/InventoryTaskStaff'));
+const WarehouseTransferTasks = lazy(() => import('./pages/staff/WarehouseTransferTasks'));
+const Accounting = lazy(() => import('./pages/business/Accounting'));
+const AfterSales = lazy(() => import('./pages/business/AfterSales'));
+const ReturnStorage = lazy(() => import('./pages/staff/ReturnStorage'));
+const SparePartManagement = lazy(() => import('./pages/admin/SparePartManagement'));
+const AccessoryManagement = lazy(() => import('./pages/admin/AccessoryManagement'));
+const PermissionManagement = lazy(() => import('./pages/admin/PermissionManagement'));
+const PermissionGroupManagement = lazy(() => import('./pages/admin/PermissionGroupManagement'));
 
 function RequireAuth() {
   return hasSession() ? (
@@ -130,6 +129,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <GlobalModal />
+      <Suspense fallback={<div role="status" className="p-6 text-center">Đang tải màn hình...</div>}>
       <Routes>
         <Route
           path="/login"
@@ -386,14 +386,10 @@ export default function App() {
         </Route>
         <Route
           path="/"
-          element={
-            <Navigate
-              to="/login"
-              replace
-            />
-          }
+          element={<LandingPage />}
         />
       </Routes>
+      </Suspense>
     </BrowserRouter>
   );
 }

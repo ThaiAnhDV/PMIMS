@@ -36,7 +36,6 @@ import html2canvas from 'html2canvas';
 import { jsPDF } from 'jspdf';
 import {
   FileText,
-  FilePlus,
   Upload,
   PlusCircle,
   Eye,
@@ -50,21 +49,17 @@ import {
   X,
   ArrowLeft,
   ArrowRight,
-  Copy,
   PackageCheck,
   ChevronLeft,
   Check,
-  Ship,
   XCircle,
   AlertTriangle,
-  Anchor,
   Receipt,
   GitCompare,
   HelpCircle,
   Loader2,
   UploadCloud,
   Building2,
-  Warehouse,
   Info,
   Piano,
   Boxes,
@@ -76,8 +71,6 @@ import {
 } from '../../services/salesContractService';
 import {
   invoiceService,
-  EPCO_INVOICE_INITIAL,
-  generateDemoDiscrepancyInvoice,
   validateInvoiceFileName,
 } from '../../services/invoiceService';
 import { batchService } from '../../api/supplyService';
@@ -551,9 +544,6 @@ function ReconciliationMobileCard({ row, index, currency }) {
 export default function SalesContractManagement({
   suppliers = [],
   warehouses = [],
-  brands = [],
-  types = [],
-  models = [],
   receivingRecords = [],
   onConvertToBatchSuccess,
   onNavigateToInvoices,
@@ -605,24 +595,6 @@ export default function SalesContractManagement({
   };
 
   // Hoàn tất hợp đồng
-  const handleCompleteContract = async (contract) => {
-    if (!contract || contract.status === 'Completed') {
-      return;
-    }
-    const ok = await modal.confirm({
-      title: 'Hoàn tất hợp đồng',
-      message: `Xác nhận hoàn tất hợp đồng "${contract.contractNo}"? Đã giao nhận đủ hàng và quyết toán.`,
-      variant: 'success',
-      confirmText: 'Xác nhận hoàn tất',
-    });
-    if (!ok) {
-      return;
-    }
-    await salesContractService.updateStatus(contract.contractId, 'Completed');
-    setContracts(salesContractService.getAll());
-    await loadContracts();
-    notify('success', `Hợp đồng "${contract.contractNo}" đã chuyển sang trạng thái "Hoàn tất"!`);
-  };
 
   const [shortageModalContract, setShortageModalContract] = useState(null);
   const [shortageForm, setShortageForm] = useState({
@@ -649,7 +621,6 @@ export default function SalesContractManagement({
     [location.pathname],
   );
   const [invoiceModalReconcile, setInvoiceModalReconcile] = useState(null);
-  const [invoiceModalLoading, setInvoiceModalLoading] = useState(false);
   const [invoiceModalRecTab, setInvoiceModalRecTab] = useState('all');
   const [invoiceModalRecPage, setInvoiceModalRecPage] = useState(1);
   const [invoiceModalRecSearch, setInvoiceModalRecSearch] = useState('');
@@ -658,7 +629,6 @@ export default function SalesContractManagement({
   );
   const [isConfirmingWarehouseArrival, setIsConfirmingWarehouseArrival] = useState(false);
   const invoiceRecPageSize = 10;
-  const invoiceModalFileInputRef = useRef(null);
 
   const invoiceModalFilteredRows = useMemo(() => {
     if (!invoiceModalReconcile) {
@@ -709,17 +679,6 @@ export default function SalesContractManagement({
   useEffect(() => {
     setInvoiceModalRecPage((current) => Math.min(current, totalInvoiceModalRecPages));
   }, [totalInvoiceModalRecPages]);
-  const invoiceRecPageNumbers = Array.from(
-    { length: totalInvoiceModalRecPages },
-    (_, i) => i + 1,
-  ).filter(
-    (page) =>
-      !isMobileProductView ||
-      totalInvoiceModalRecPages <= 5 ||
-      page === 1 ||
-      page === totalInvoiceModalRecPages ||
-      Math.abs(page - invoiceModalRecPage) <= 1,
-  );
 
   const paginatedInvoiceModalRows = useMemo(() => {
     const list = invoiceModalFilteredRows || [];
@@ -733,18 +692,6 @@ export default function SalesContractManagement({
     setInvoiceModalRecPage(1);
   }, [invoiceRecPageSize]);
 
-  const handleSelectStatus = async (contract, newStatus, resolution = null) => {
-    const meta = getStatusMeta(newStatus);
-    await salesContractService.updateStatus(contract.contractId, newStatus, {
-      shortageResolution: resolution,
-    });
-    setContracts(salesContractService.getAll());
-    await loadContracts();
-    notify(
-      'success',
-      `Đã cập nhật trạng thái hợp đồng ${contract.contractNo} thành "${meta.label}".`,
-    );
-  };
 
   const [confirmInProgressContract, setConfirmInProgressContract] = useState(null);
   const [isConfirmingInProgress, setIsConfirmingInProgress] = useState(false);
@@ -811,15 +758,6 @@ export default function SalesContractManagement({
     }
   };
 
-  const handleOpenShortageModal = (contract, defaultResolution = 'NextBatch') => {
-    setShortageModalContract(contract);
-    setShortageForm({
-      resolution: defaultResolution,
-      notes: contract.shortageNotes || '',
-      shortageUnits: contract.shortageUnits || '',
-      shortageAmount: contract.shortageAmount || '',
-    });
-  };
 
   const handleSaveShortageModal = async () => {
     if (!shortageModalContract) {
@@ -1055,41 +993,9 @@ export default function SalesContractManagement({
     setInvoiceModalContract(null);
   };
 
-  const handleOpenImportInvoice = handleOpenReconciliationDetail;
 
-  const handleInvoiceFileSelected = async (file) => {
-    if (!file || !invoiceModalContract) {
-      return;
-    }
-    await handleProcessInvoiceImport(invoiceModalContract, file);
-  };
 
-  const handleLoadSampleEpcoInModal = () => {
-    if (!invoiceModalContract) {
-      return;
-    }
-    const sample = JSON.parse(JSON.stringify(EPCO_INVOICE_INITIAL));
-    sample.contractNo = invoiceModalContract.contractNo;
-    sample.contractId = invoiceModalContract.contractId;
-    setInvoiceModalPreview(sample);
-    const rec = invoiceService.reconcile(sample, invoiceModalContract);
-    setInvoiceModalReconcile(rec);
-    notify('success', 'Đã nạp Commercial Invoice mẫu chuẩn EPCO (EP-260707).');
-  };
 
-  const handleLoadDiscrepancyInModal = () => {
-    if (!invoiceModalContract) {
-      return;
-    }
-    const demoDiff = generateDemoDiscrepancyInvoice(invoiceModalContract);
-    setInvoiceModalPreview(demoDiff);
-    const rec = invoiceService.reconcile(demoDiff, invoiceModalContract);
-    setInvoiceModalReconcile(rec);
-    notify(
-      'success',
-      'Đã nạp Invoice thử nghiệm có sai lệch (1 thiếu, 1 thừa, 1 nhầm Serial, 1 lệch giá, thiếu 10 ghế).',
-    );
-  };
 
   const handleSaveInvoiceFromModal = async (event) => {
     if (importReviewIssue(invoiceModalPreview)) {
@@ -1300,26 +1206,6 @@ export default function SalesContractManagement({
     return checkContractHasInvoice(existingContractForImport, invoicesList);
   }, [existingContractForImport, invoicesList]);
 
-  const handleAutoSuggestNewContractNo = () => {
-    if (!importPreview?.contractNo) {
-      return;
-    }
-    const base = importPreview.contractNo.replace(/-(?:V\d+|\d+)$/i, '');
-    let counter = 2;
-    let candidate = `${base}-${String(counter).padStart(2, '0')}`;
-    while (
-      contracts.some((c) => (c.contractNo || '').trim().toLowerCase() === candidate.toLowerCase())
-    ) {
-      counter++;
-      candidate = `${base}-${String(counter).padStart(2, '0')}`;
-    }
-    setImportPreview((prev) => ({
-      ...prev,
-      contractId: `SC-${Date.now()}`,
-      contractNo: candidate,
-    }));
-    notify('info', `Đã tạo mã hợp đồng mới: ${candidate}`);
-  };
 
   // Filtered & Paginated items in Document Viewer Modal
   const filteredDocItems = useMemo(() => {
@@ -1350,18 +1236,6 @@ export default function SalesContractManagement({
     return filteredDocItems.slice((docPage - 1) * DOC_PAGE_SIZE, docPage * DOC_PAGE_SIZE);
   }, [filteredDocItems, docPage, docViewAll, DOC_PAGE_SIZE]);
 
-  const isSparePartItem = (item) => {
-    const explicitType = String(item?.itemType || item?.type || item?.category || '').toUpperCase();
-    if (['SPARE_PART', 'COMPONENT', 'LINH_KIEN'].includes(explicitType)) {
-      return true;
-    }
-    const searchable = [item?.usedInstrument, item?.maker, item?.modelNo, item?.name]
-      .filter(Boolean)
-      .join(' ');
-    return /linh\s*kiện|spare\s*part|component|hammer|felt|piano\s*string|string\s*set|key\s*set|pedal\s*spring|bộ\s*phím|dây\s*đàn|vỏ\s*đàn/i.test(
-      searchable,
-    );
-  };
 
   const detailCategorizedItems = useMemo(() => {
     const pianos = [];
@@ -1400,17 +1274,6 @@ export default function SalesContractManagement({
   const paginatedDetailItems = detailVisibleItems.slice(
     (detailProductPage - 1) * detailPageSize,
     detailProductPage * detailPageSize,
-  );
-  const detailPageNumbers = Array.from(
-    { length: totalDetailProductPages },
-    (_, index) => index + 1,
-  ).filter(
-    (page) =>
-      !showProductCards ||
-      totalDetailProductPages <= 5 ||
-      page === 1 ||
-      page === totalDetailProductPages ||
-      Math.abs(page - detailProductPage) <= 1,
   );
 
   useEffect(() => {
@@ -1766,14 +1629,6 @@ export default function SalesContractManagement({
   const ContractOverviewRow = isMobileProductView ? 'article' : 'tr';
   const ContractOverviewCell = isMobileProductView ? 'div' : 'td';
   const totalContractPages = Math.ceil(filteredContracts.length / contractPageSize) || 1;
-  const contractPageNumbers = Array.from({ length: totalContractPages }, (_, i) => i + 1).filter(
-    (page) =>
-      !isMobileProductView ||
-      totalContractPages <= 5 ||
-      page === 1 ||
-      page === totalContractPages ||
-      Math.abs(page - contractPage) <= 1,
-  );
 
   const paginatedContracts = useMemo(() => {
     return filteredContracts.slice(
@@ -2079,62 +1934,7 @@ export default function SalesContractManagement({
   };
 
   // ================= MANUAL CREATE / EDIT =================
-  const handleOpenManualCreate = () => {
-    setEditingContract({
-      contractId: '',
-      contractNo: `SC-${new Date().getFullYear()}${String(new Date().getMonth() + 1).padStart(2, '0')}-${Math.floor(1000 + Math.random() * 9000)}`,
-      contractDate: new Date().toISOString().split('T')[0],
-      sellerName: 'EPCO INC.',
-      sellerAddress: '1-21-10, CHUO, YASHIO-CITY, SAITAMA, 340-0816 JAPAN',
-      sellerTel: '81-48-954-7577',
-      sellerFax: '81-48-954-7584',
-      sellerPresident: 'RYOTA NAKAMURA',
-      buyerName: 'SUNRISE IMPORT EXPORT TRADING DEVELOPMENT LIMITED COMPANY',
-      buyerAddress: 'Lot GH 17, Tan Vien Resettlement Area, Hai Phong City, Vietnam',
-      buyerTel: '+84-0326630975',
-      buyerEmail: 'sunrise.ieco@gmail.com',
-      buyerTaxCode: '0202185970',
-      portOfLoading: 'YOKOHAMA',
-      portOfDischarge: 'CAT LAI',
-      shipmentDate: `${new Date().toLocaleString('en', { month: 'long' })}, ${new Date().getFullYear()}`,
-      termsOfPayment: '100 % TT ADVANCED PAYMENT',
-      priceTerm: 'C.I.F CAT LAI',
-      containerName: '40ftHQ CONTAINER',
-      containerDetails: '40ftHQ CONTAINER',
-      totalUnits: 0,
-      currency: 'JPY',
-      totalAmount: 0,
-      bankDetails: {
-        payingBank: 'MUFG BANK, LTD.',
-        branch: 'SOKA BRANCH',
-        address: '2-7-1, TAKASAGO, SOKA-SHI, SAITAMA, 340-0015 JAPAN',
-        swiftCode: 'BOTKJPJT',
-        accountNumber: '291-1496330',
-        beneficiaryName: 'EPCO Inc.',
-      },
-      status: 'Active',
-      notes: '',
-      items: [
-        {
-          no: 1,
-          usedInstrument: 'UPRIGHT PIANO',
-          maker: 'YAMAHA',
-          modelNo: 'U3H',
-          serialNo: '',
-          quantity: 1,
-          year: 2010,
-          origin: 'JPN',
-          price: 46000,
-        },
-      ],
-    });
-    setIsManualModalOpen(true);
-  };
 
-  const handleOpenManualEdit = (contract) => {
-    setEditingContract(JSON.parse(JSON.stringify(contract)));
-    setIsManualModalOpen(true);
-  };
 
   const handleSaveManualContract = async () => {
     if (manualSerialCheck.blocked) {
@@ -2261,41 +2061,8 @@ export default function SalesContractManagement({
   };
 
   // Reset defaults
-  const handleResetDefaults = async () => {
-    const confirmed = await modal.confirm({
-      title: 'Khôi phục hợp đồng mẫu',
-      message: 'Khôi phục danh sách hợp đồng mẫu (gồm hợp đồng EPCO INC. EP-260707)?',
-      variant: 'warning',
-      confirmText: 'Khôi phục',
-    });
-    if (confirmed) {
-      salesContractService.resetDefaults();
-      loadContracts();
-      notify('success', 'Đã khôi phục dữ liệu hợp đồng mẫu.');
-    }
-  };
 
   // ================= CONVERT TO PO / BATCH =================
-  const handleOpenConvertToPo = (contract) => {
-    setSelectedContract(contract);
-    // Find matching supplier if any
-    const matchedSupplier = suppliers.find(
-      (s) =>
-        s.supplierName?.toLowerCase().includes(contract.sellerName?.toLowerCase()) ||
-        contract.sellerName?.toLowerCase().includes(s.supplierName?.toLowerCase()),
-    );
-
-    setPoForm({
-      supplierId: matchedSupplier ? matchedSupplier.supplierId : suppliers[0]?.supplierId || '',
-      warehouseId: warehouses[0]?.warehouseId || '',
-      batchCode: `PO-${contract.contractNo.replace(/[^A-Za-z0-9]/g, '')}-${new Date().getFullYear()}`,
-      orderDate: contract.contractDate || new Date().toISOString().split('T')[0],
-      expectedShipDate: '',
-      paymentMethod: contract.termsOfPayment || 'TT',
-      notes: `Tạo từ Sales Contract số: ${contract.contractNo} (Cảng: ${contract.portOfLoading} -> ${contract.portOfDischarge})`,
-    });
-    setIsPoModalOpen(true);
-  };
 
   const handleExecuteConvertToPo = async () => {
     if (!poForm.batchCode?.trim()) {
@@ -4656,7 +4423,6 @@ export default function SalesContractManagement({
                             paginatedDetailItems.map((it, localIdx) => {
                               const actualIdx = (detailProductPage - 1) * detailPageSize + localIdx + 1;
                               const isNew = it.condition === "New";
-                              const lineTotal = Number(it.price || 0) * Number(it.quantity || 1);
 
                               if (detailProductTab === "accessory") {
                                 return (

@@ -22,8 +22,8 @@ public record CreateStockAdjustmentCommand(CreateStockAdjustmentDto Dto)
 public class CreateStockAdjustmentCommandHandler
     : IRequestHandler<CreateStockAdjustmentCommand, Result<StockAdjustmentDto>>
 {
-    /// <summary>Statuses a new adjustment may still be filed against.</summary>
-    private static readonly string[] BlockedStatuses = { "Sold", "Scrapped", "Dispatching" };
+    /// <summary>Statuses that cannot receive a new stock adjustment.</summary>
+    private static readonly string[] BlockedStatuses = { "Sold", "Scrapped", "Lost", "Dispatching" };
 
     private readonly IUnitOfWork _uow;
     private readonly ICurrentUserService _currentUser;
@@ -40,7 +40,7 @@ public class CreateStockAdjustmentCommandHandler
     /// (specs/api-contracts.md §8.13).
     ///   - Rule: người gọi phải đăng nhập → 401.
     ///   - Rule: instrument phải tồn tại → 404.
-    ///   - Rule: instrument đã <c>Sold</c> / <c>Scrapped</c> (terminal) → 409.
+    ///   - Rule: instrument đã <c>Sold</c> / <c>Scrapped</c> / <c>Lost</c> (terminal) → 409.
     ///   - Rule: <c>AdjustmentType</c> phải là <c>Damaged</c> hoặc <c>Lost</c> → 400.
     ///   - Rule: <c>Quantity</c> phải bằng 1 (log giao dịch không có cột số lượng) → 400.
     ///   - Rule: <c>Reason</c> bắt buộc → 400.
@@ -61,73 +61,83 @@ public class CreateStockAdjustmentCommandHandler
             return Result<StockAdjustmentDto>.Failure("Chưa đăng nhập", 401);
         }
 
-        var instrument = await _uow.Instruments.GetByIdAsync(request.Dto.InstrumentId);
-        if (instrument is null)
+        Result<StockAdjustmentDto> result = null!;
+        await _uow.ExecuteInTransactionAsync(async ct =>
         {
-            return Result<StockAdjustmentDto>.Failure("Không tìm thấy nhạc cụ", 404);
+            await _uow.StockAdjustments.LockInstrumentAsync(request.Dto.InstrumentId, ct);
+            result = await ApplyAsync();
+        }, cancellationToken);
+        return result;
+
+        async Task<Result<StockAdjustmentDto>> ApplyAsync()
+        {
+            var instrument = await _uow.Instruments.GetByIdAsync(request.Dto.InstrumentId);
+            if (instrument is null)
+            {
+                return Result<StockAdjustmentDto>.Failure("Không tìm thấy nhạc cụ", 404);
+            }
+
+            if (BlockedStatuses.Contains(instrument.Status))
+            {
+                return Result<StockAdjustmentDto>.Failure(
+                    $"Không thể tạo phiếu điều chỉnh cho nhạc cụ ở trạng thái '{instrument.Status}'", 409);
+            }
+
+            var adjustmentType = request.Dto.AdjustmentType?.Trim();
+            if (!string.Equals(adjustmentType, "Damaged", StringComparison.Ordinal) &&
+                !string.Equals(adjustmentType, "Lost", StringComparison.Ordinal))
+            {
+                return Result<StockAdjustmentDto>.Failure(
+                    "Loại điều chỉnh phải là Damaged hoặc Lost", 400);
+            }
+
+            if (request.Dto.Quantity != 1)
+            {
+                return Result<StockAdjustmentDto>.Failure(
+                    "Số lượng điều chỉnh phải bằng 1", 400);
+            }
+
+            var reason = request.Dto.Reason?.Trim();
+            if (string.IsNullOrWhiteSpace(reason))
+            {
+                return Result<StockAdjustmentDto>.Failure(
+                    "Lý do điều chỉnh không được để trống", 400);
+            }
+
+            if (await _uow.StockAdjustments.HasPendingAsync(
+                    request.Dto.InstrumentId, cancellationToken))
+            {
+                return Result<StockAdjustmentDto>.Failure(
+                    "Nhạc cụ đang có phiếu điều chỉnh chờ duyệt", 409);
+            }
+
+            var created = await _uow.StockAdjustments.AddAsync(BuildWithCode(
+                request.Dto.InstrumentId,
+                adjustmentType!,
+                reason!,
+                _currentUser.UserId.Value,
+                cancellationToken), cancellationToken);
+
+            return Result<StockAdjustmentDto>.Success(new StockAdjustmentDto
+            {
+                StockAdjustmentId = created.StockAdjustmentId,
+                AdjustmentCode = created.AdjustmentCode,
+                InstrumentId = created.InstrumentId,
+                InstrumentInventoryNumber = instrument.InventoryNumber,
+                AdjustmentType = created.AdjustmentType,
+                Quantity = created.Quantity,
+                Reason = created.Reason,
+                Status = created.Status,
+                CreatedBy = created.CreatedBy,
+                CreatedAt = created.CreatedAt,
+                UpdatedAt = created.UpdatedAt,
+                ReviewedBy = created.ReviewedBy,
+                ReviewedAt = created.ReviewedAt,
+                RejectionReason = created.RejectionReason,
+                ReferenceTransactionId = created.ReferenceTransactionId
+            }, 201);
         }
-
-        if (BlockedStatuses.Contains(instrument.Status))
-        {
-            return Result<StockAdjustmentDto>.Failure(
-                $"Không thể tạo phiếu điều chỉnh cho nhạc cụ ở trạng thái '{instrument.Status}'", 409);
-        }
-
-        var adjustmentType = request.Dto.AdjustmentType?.Trim();
-        if (!string.Equals(adjustmentType, "Damaged", StringComparison.Ordinal) &&
-            !string.Equals(adjustmentType, "Lost", StringComparison.Ordinal))
-        {
-            return Result<StockAdjustmentDto>.Failure(
-                "Loại điều chỉnh phải là Damaged hoặc Lost", 400);
-        }
-
-        if (request.Dto.Quantity != 1)
-        {
-            return Result<StockAdjustmentDto>.Failure(
-                "Số lượng điều chỉnh phải bằng 1", 400);
-        }
-
-        var reason = request.Dto.Reason?.Trim();
-        if (string.IsNullOrWhiteSpace(reason))
-        {
-            return Result<StockAdjustmentDto>.Failure(
-                "Lý do điều chỉnh không được để trống", 400);
-        }
-
-        if (await _uow.StockAdjustments.HasPendingAsync(
-                request.Dto.InstrumentId, cancellationToken))
-        {
-            return Result<StockAdjustmentDto>.Failure(
-                "Nhạc cụ đang có phiếu điều chỉnh chờ duyệt", 409);
-        }
-
-        var created = await _uow.StockAdjustments.AddAsync(BuildWithCode(
-            request.Dto.InstrumentId,
-            adjustmentType!,
-            reason!,
-            _currentUser.UserId.Value,
-            cancellationToken), cancellationToken);
-
-        return Result<StockAdjustmentDto>.Success(new StockAdjustmentDto
-        {
-            StockAdjustmentId = created.StockAdjustmentId,
-            AdjustmentCode = created.AdjustmentCode,
-            InstrumentId = created.InstrumentId,
-            InstrumentInventoryNumber = instrument.InventoryNumber,
-            AdjustmentType = created.AdjustmentType,
-            Quantity = created.Quantity,
-            Reason = created.Reason,
-            Status = created.Status,
-            CreatedBy = created.CreatedBy,
-            CreatedAt = created.CreatedAt,
-            UpdatedAt = created.UpdatedAt,
-            ReviewedBy = created.ReviewedBy,
-            ReviewedAt = created.ReviewedAt,
-            RejectionReason = created.RejectionReason,
-            ReferenceTransactionId = created.ReferenceTransactionId
-        }, 201);
     }
-
     private StockAdjustment BuildWithCode(
         long instrumentId,
         string adjustmentType,

@@ -429,7 +429,7 @@ namespace PianoBeauty.Application.UnitTests.Features.Inventory
                 AssignedStaff = new User
                 {
                     Username = "warehouse01",
-                    FullName = null
+                    FullName = null! // Deliberately simulate a missing name in legacy data.
                 }
             };
 
@@ -464,7 +464,7 @@ namespace PianoBeauty.Application.UnitTests.Features.Inventory
                 {
                     Technician = new User
                     {
-                        FullName = null,
+                        FullName = null!, // Deliberately simulate a missing name in legacy data.
                         Username = ""
                     }
                 }

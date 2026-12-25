@@ -15,24 +15,17 @@ import {
   AlertTriangle,
   PackageCheck,
   MapPin,
-  Building2,
-  Box,
-  Layers,
   Send,
   Check,
   AlertCircle,
   FileText,
-  Filter,
   CheckSquare,
   Square,
   ShieldCheck,
   RotateCcw,
-  ArrowRight,
-  TrendingUp,
   MinusSquare,
   ChevronDown,
   ChevronUp,
-  Package,
   PackagePlus,
   PackageMinus,
   PackageX,
@@ -1382,26 +1375,6 @@ export default function InventoryTaskAssignment() {
   };
 
   // Delete task
-  const handleDeleteTask = async (taskId) => {
-    const confirmed = await modal.confirm({
-      title: 'Xóa nhiệm vụ kiểm kê',
-      message: 'Bạn có chắc muốn xóa nhiệm vụ kiểm kê này?',
-      variant: 'danger',
-      confirmText: 'Xóa nhiệm vụ',
-    });
-    if (confirmed) {
-      try {
-        await inventoryAuditService.deleteTask(taskId);
-        refreshTasks();
-      } catch (error) {
-        await modal.alert(
-          error.response?.data?.error?.message || 'Không thể xóa nhiệm vụ kiểm kê.',
-          'Lỗi',
-          { variant: 'danger' },
-        );
-      }
-    }
-  };
 
   const handleExtendDeadline = async () => {
     if (!reviewTask || actionLoading) {
