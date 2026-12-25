@@ -32,6 +32,11 @@ builder.Logging.AddDebug();
 // Database Configuration - Entity Framework Core + MySQL
 // ============================================================
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
+if (EF.IsDesignTime && string.IsNullOrWhiteSpace(connectionString))
+{
+    // Context discovery needs connection metadata, but never opens this connection.
+    connectionString = "Server=localhost;Database=pmims;User=pmims;";
+}
 
 if (!string.IsNullOrWhiteSpace(connectionString))
 {
@@ -107,54 +112,59 @@ builder.Services.AddResponseCompression(options =>
 // ============================================================
 // JWT Authentication
 // ============================================================
-var jwtSection = builder.Configuration.GetSection(JwtOptions.SectionName);
-var jwtOptions = jwtSection.Get<JwtOptions>() ?? new JwtOptions();
-var jwtSecret = jwtOptions.Secret;
-
-if (string.IsNullOrWhiteSpace(jwtSecret))
+// EF tooling creates a host while discovering the DbContext factory.
+// Authentication configuration is required when serving HTTP requests.
+if (!EF.IsDesignTime)
 {
-    throw new InvalidOperationException(
-        "Jwt:Secret chưa được cấu hình. Hãy dùng dotnet user-secrets hoặc biến môi trường.");
-}
+    var jwtSection = builder.Configuration.GetSection(JwtOptions.SectionName);
+    var jwtOptions = jwtSection.Get<JwtOptions>() ?? new JwtOptions();
+    var jwtSecret = jwtOptions.Secret;
 
-if (string.IsNullOrWhiteSpace(jwtOptions.Issuer)
-    || string.IsNullOrWhiteSpace(jwtOptions.Audience))
-{
-    throw new InvalidOperationException(
-        "Jwt:Issuer và Jwt:Audience không được để trống.");
-}
-
-builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-    .AddJwtBearer(options =>
+    if (string.IsNullOrWhiteSpace(jwtSecret))
     {
-        options.Events = new JwtBearerEvents
-        {
-            OnTokenValidated = context =>
-            {
-                var roles = context.Principal?.Claims
-                    .Where(claim => claim.Type is System.Security.Claims.ClaimTypes.Role or "role")
-                    .Select(claim => claim.Value)
-                    .ToArray();
-                if (roles == null || roles.Length == 0 || !roles.All(PianoBeauty.Domain.RoleCodes.IsSupported))
-                {
-                    context.Fail("Unsupported role");
-                }
+        throw new InvalidOperationException(
+            "Jwt:Secret chưa được cấu hình. Hãy dùng dotnet user-secrets hoặc biến môi trường.");
+    }
 
-                return Task.CompletedTask;
-            }
-        };
-        options.TokenValidationParameters = new TokenValidationParameters
+    if (string.IsNullOrWhiteSpace(jwtOptions.Issuer)
+        || string.IsNullOrWhiteSpace(jwtOptions.Audience))
+    {
+        throw new InvalidOperationException(
+            "Jwt:Issuer và Jwt:Audience không được để trống.");
+    }
+
+    builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+        .AddJwtBearer(options =>
         {
-            ValidateIssuer = true,
-            ValidateAudience = true,
-            ValidateLifetime = true,
-            ValidateIssuerSigningKey = true,
-            ValidIssuer = jwtOptions.Issuer,
-            ValidAudience = jwtOptions.Audience,
-            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSecret)),
-            ClockSkew = TimeSpan.FromMinutes(1)
-        };
-    });
+            options.Events = new JwtBearerEvents
+            {
+                OnTokenValidated = context =>
+                {
+                    var roles = context.Principal?.Claims
+                        .Where(claim => claim.Type is System.Security.Claims.ClaimTypes.Role or "role")
+                        .Select(claim => claim.Value)
+                        .ToArray();
+                    if (roles == null || roles.Length == 0 || !roles.All(PianoBeauty.Domain.RoleCodes.IsSupported))
+                    {
+                        context.Fail("Unsupported role");
+                    }
+
+                    return Task.CompletedTask;
+                }
+            };
+            options.TokenValidationParameters = new TokenValidationParameters
+            {
+                ValidateIssuer = true,
+                ValidateAudience = true,
+                ValidateLifetime = true,
+                ValidateIssuerSigningKey = true,
+                ValidIssuer = jwtOptions.Issuer,
+                ValidAudience = jwtOptions.Audience,
+                IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSecret)),
+                ClockSkew = TimeSpan.FromMinutes(1)
+            };
+        });
+}
 
 builder.Services.AddAuthorization(options =>
 {
