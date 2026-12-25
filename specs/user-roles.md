@@ -1,115 +1,49 @@
-# User Roles & Permissions — PMIMS
+# Vai trò và phân quyền
 
-> Canonical sources: `README.md` §5, `doc_raw/Report-3_Software Requirement Specification.md` §4.1 (Actors) and §4.4 (Permission Matrix).
+Đối chiếu code tại `d7c948a`. Mã vai trò và permission giữ nguyên cách viết trong backend.
 
-## 1. Actors
+## Vai trò đăng nhập
 
-| # | Actor | Description |
+| Mã | Vai trò | Công việc trong các luồng hiện hành |
 |---|---|---|
-| 1 | **User** (base) | General authenticated staff member with common account access, profile viewing and basic instrument search / viewing rights. Specialized roles inherit from this actor. |
-| 2 | **Warehouse Staff** | Warehouse operational staff: physically receive shipments, perform initial goods inspection, run inventory stocktaking, report discrepancies / damages. |
-| 3 | **Warehouse Manager** | Warehouse supervisor: inventory control, set thresholds, approve adjustments, assign repair tasks, monitor workflow, generate purchase recommendations. |
-| 4 | **Repair Technician** | Technical staff: inspect damaged / returned instruments, diagnose faults, perform repairs, log parts / materials used, update maintenance statuses. |
-| 5 | **Business Owner** | Executive stakeholder: high-level business analytics, overall inventory / repair performance, approve or reject inventory purchase proposals. |
-| 6 | **Admin** | System administrator: user accounts, role assignments, password resets, system configuration, system-activity monitoring. |
+| `BUSINESS_OWNER` | Chủ doanh nghiệp | Quản lý nghiệp vụ, phân công, xét duyệt, nhập hàng, giá bán, thu chi và báo cáo |
+| `ADMIN` | Quản trị | Quản lý tài khoản và quyền; tham gia các endpoint nghiệp vụ có liệt kê ADMIN |
+| `SALE_STAFF` | Nhân viên bán hàng | Tạo và hoàn tất đơn xuất theo phân công, theo dõi giao hàng, yêu cầu bảo hành/hoàn hàng |
+| `WAREHOUSE_STAFF` | Nhân viên kho | Lấy hàng, bàn giao/cất kho, nhiệm vụ kiểm kê và điều chuyển, xuất/nhận linh kiện theo nghiệp vụ |
+| `REPAIR_TECHNICIAN` | Kỹ thuật viên | Nhiệm vụ sửa chữa, báo cáo và sử dụng/trả linh kiện, sửa tận nơi, báo cáo bảo hành |
 
-> **Important.** Report-3 §4.1 lists "User" as the *base* actor from which the specialised staff roles inherit common capabilities. In the **Permission Matrix** (§4.4) only the five specialised roles appear as columns — there is **no separate "User" login** in v1 beyond these five. See `README.md` §5.
+`User` liên kết một `Role` qua `RoleId`. Role liên kết nhiều Permission qua `RolePermissions`. `WAREHOUSE_MANAGER` không thuộc danh sách vai trò đăng nhập được hỗ trợ. Mã `STAFF` còn được chấp nhận ở bước quản lý role, nhưng không nằm trong `RoleCodes.IsSupported` dùng khi đăng nhập và xác thực JWT. [RoleCodes](../backend/PianoBeauty.Domain/RoleCodes.cs) · [User](../backend/PianoBeauty.Domain/Entities/User.cs)
 
-## 2. Staff profile ↔ base user relationship
+## Quy tắc áp dụng quyền
 
-```
-USER  (base account)
-   │   1 : 1
-   ├──▶ WAREHOUSE_MANAGER
-   ├──▶ WAREHOUSE_STAFF
-   └──▶ REPAIR_TECHNICIAN
-```
+- API có fallback policy yêu cầu JWT hợp lệ. `[AllowAnonymous]` được áp dụng cho nhóm Auth ở cấp controller, các thao tác hồ sơ và đổi mật khẩu tự kiểm tra danh tính trong handler. Các endpoint login, forgot-password và reset-password hỗ trợ truy cập trước đăng nhập; `/health` cho phép anonymous.
+- `[Authorize(Roles = "A,B")]` chấp nhận một trong các vai trò liệt kê. Nếu action và controller cùng khai báo role hoặc permission, các điều kiện đều phải được thỏa mãn.
+- Permission được phân giải từ quan hệ role và permission trong database. Cấu hình database có thể thay đổi; tài liệu không coi mọi ADMIN tự động vượt qua tất cả permission.
+- Sau kiểm tra ở controller, handler/repository còn kiểm tra người được giao việc, trạng thái chứng từ và dữ liệu liên quan. Quyền hiển thị nút ở frontend không thay thế điều kiện backend.
+- Sale bị giới hạn nội dung kỹ thuật của báo cáo sửa tận nơi, lịch sử sửa tận nơi và hoàn hàng trong dữ liệu Dispatch.
 
-Rules:
+[Danh mục endpoint và các attribute phân quyền](api-contracts.md) · [Controller](../backend/PianoBeauty.API/Controllers) · [Authorization](../backend/PianoBeauty.API/Authorization)
 
-- Each user account has **at most one** specialised staff profile.
-- Every staff profile must link to an **active** user account.
-- Employment status (`Active / Suspended / Terminated`) is tracked on the profile; suspending the profile does not deactivate the user account.
+## Các permission được khai báo
 
-## 3. Role responsibilities (high level)
-
-| Role | Main responsibilities |
+| Nhóm | Mã |
 |---|---|
-| **Admin** | Manage user accounts, roles, permissions, authentication administration, system configuration, activity monitoring. |
-| **Business Owner** | Review high-level business and inventory dashboards, reports, and purchase-proposal decisions. |
-| **Warehouse Manager** | Control inventory, approve adjustments, configure thresholds, assign repair work, monitor operations, generate operational reports. |
-| **Warehouse Staff** | Receive goods, inspect incoming items, conduct stocktaking, record discrepancies, perform warehouse operations. |
-| **Repair Technician** | Diagnose instruments, execute repairs, record spare-part usage, update repair status, perform / record quality inspection. |
+| Danh mục | `master-data.read`, `master-data.write` |
+| Tồn kho | `inventory.read`, `inventory.write`, `inventory.adjustment.approve` |
+| Kiểm tra | `inspection.read`, `inspection.write` |
+| Sửa chữa | `repair.read`, `repair.write`, `repair.complete` |
+| Quản trị | `user.manage`, `role.manage`, `permission.manage` |
+| Linh kiện | `spare-part-note.manage` |
+| Hợp đồng | `sales-contract.read`, `sales-contract.manage` |
 
-## 4. Permission matrix (canonical)
+Nguồn là [PermissionCodes](../backend/PianoBeauty.Application/Common/Security/PermissionCodes.cs). Hạn mức tiền duyệt điều chỉnh và cơ chế tự động chuyển cấp theo hạn mức chưa được handler duyệt điều chỉnh triển khai.
 
-Legend: **Full** = unrestricted · **Restricted** = conditions apply (see footnotes) · **No** = denied.
+## Đăng nhập và vòng đời tài khoản
 
-| Entity | Action | Admin | Business Owner | Warehouse Manager | Warehouse Staff | Repair Technician |
-|---|---|:---:|:---:|:---:|:---:|:---:|
-| User account | Create / Update / Deactivate | Full | No | No | No | No |
-| User account | Assign Role / Reset Password | Full | No | No | No | No |
-| User account | View Own Profile / Change Password | Full | Full | Full | Full | Full |
-| System | Configuration & Monitoring | Full | No | No | No | No |
-| System | View User Audit Activity | Full | No | No | No | No |
-| Instrument Catalog | Search & View List / Details | Full | Full | Full | Full | Full |
-| Instrument Inbound | Receive & Inspect Goods | No | No | Full | Full | No |
-| Stocktaking | Conduct Audit & Report Adjustment | No | No | Full | Full | No |
-| Stock Discrepancy | Approve Stock Adjustment | No | No | Full | No | No |
-| Stock Thresholds | Set Minimum & Reorder Points | No | No | Full | No | No |
-| Repair Tasks | Assign & Monitor Workflow | No | No | Full | No | No |
-| Repair Execution | Diagnose, Log Parts & Update Status | No | No | No | No | Full |
-| Repair Completion | Approve Repair Sign-off | No | No | Full | No | No |
-| Purchase Proposal | Generate Recommendation | No | No | Full | No | No |
-| Purchase Proposal | Approve / Reject Proposal | No | Full | No | No | No |
-| Reports | View Operational Reports | No | Full | Full | No | No |
-| Reports | View Business Dashboards & Overview | No | Full | No | No | No |
-| Reports | Export Reports | No | Full | Full | No | No |
+`POST /api/v1/auth/login` nhận `email`, `password`. Response có `accessToken`, `expiresIn`, `tokenType` và `user` chứa một trường `role` cùng danh sách `permissions`. Thời hạn JWT lấy từ `Jwt:AccessTokenMinutes`; appsettings hiện cấu hình 300 phút, giá trị mặc định của lớp options là 15 phút. Token hết hạn theo thời gian phát hành, không có cơ chế gia hạn do hoạt động người dùng trong API đăng nhập.
 
-## 5. Footnotes / clarifications
+Sai mật khẩu tăng bộ đếm. Lần sai thứ năm khóa 30 phút và trả `429`. Lần đăng nhập sau khi hết hạn khóa xóa trạng thái khóa; đăng nhập đúng xóa bộ đếm sai. Có thao tác mở khóa qua quản lý user. Tài khoản inactive và role không được hỗ trợ bị từ chối `403`; sai email/mật khẩu trả `401`.
 
-1. **"View Own Profile / Change Password"** applies to every authenticated account regardless of role — it is the minimum capability inherited from the base `User` actor.
-2. **"Approve Stock Adjustment"** for Warehouse Manager is **Restricted** by the per-manager *approval limit* (Report-3 rule "Direct Stock Adjustment Approval Limit"): adjustments above the manager's limit escalate up to the Business Owner.
-3. **"Receive & Inspect Goods"** is `Full` for both Warehouse Manager and Warehouse Staff — managers can perform the operation but typically delegate it to staff.
-4. **"Approve Repair Sign-off"** is a Warehouse Manager action that finalises a `QUALITY_CHECK` result (Pass / Fail / Conditional).
-5. **"Export Reports"** is available to Business Owner and Warehouse Manager. The Repair Technician role does not appear in the canonical matrix for report export; if a future iteration needs it, it must be added explicitly.
+API hiện có hồ sơ tại `/api/v1/auth/me`, đổi mật khẩu tại `/api/v1/auth/change-password`, cùng forgot/reset-password và quản lý yêu cầu đặt lại mật khẩu. Logout phía frontend xóa phiên đăng nhập. Controller Auth hiện chưa cung cấp endpoint refresh token hoặc logout server.
 
-## 6. Authentication rules (Report-3 §1.2 Login System + Job JOB-01)
-
-| Rule | Description |
-|---|---|
-| Account-required | A valid user account must exist and be authorised. |
-| Password hashing | Passwords are **never** stored in plaintext; stored as a bcrypt-style hash. |
-| Failed-login lockout | After **5** consecutive failed attempts, the account is locked for **30 minutes**. |
-| Background unlock | Job `JOB-01` (Unlock Expired Locked Accounts) runs every **15 minutes** and resets the failed-login counter for accounts whose lockout window has expired. |
-| Session expiry | Authenticated session expires after a configured period of inactivity. |
-| Activity logging | Every login success / failure is written to the activity / audit log. |
-
-## 7. Account lifecycle
-
-```
-User account:  Active  ──▶ Locked ──▶ Active        (auto by JOB-01)
-                            │
-                            └────▶ Inactive       (manual, by Admin)
-Staff profile: Active  ──▶ Suspended ──▶ Active    (manual, by Admin)
-                         └────▶ Terminated         (manual, by Admin)
-```
-
-## 8. Quick reference: who can do what?
-
-| Capability | Admin | Business Owner | Warehouse Manager | Warehouse Staff | Repair Technician |
-|---|:---:|:---:|:---:|:---:|:---:|
-| Receive & inspect goods | | | ✔ | ✔ | |
-| Conduct stocktake | | | ✔ | ✔ | |
-| Approve stock adjustment | | | ✔ (within limit) | | |
-| Set stock thresholds | | | ✔ | | |
-| Assign repair tasks | | | ✔ | | |
-| Diagnose / repair / log parts | | | | | ✔ |
-| Approve repair completion | | | ✔ | | |
-| Generate purchase recommendation | | | ✔ | | |
-| Approve purchase proposal | | ✔ | | | |
-| View operational reports | | ✔ | ✔ | | |
-| View business dashboard | | ✔ | | | |
-| Export reports | | ✔ | ✔ | | |
-| Manage user accounts / roles | ✔ | | | | |
-| System configuration & monitoring | ✔ | | | | |
+[Login handler](../backend/PianoBeauty.Application/Features/Authentication/Commands/LoginCommand.cs) · [Auth controller](../backend/PianoBeauty.API/Controllers/AuthController.cs) · [JWT options](../backend/PianoBeauty.Infrastructure/Identity/JwtOptions.cs)
