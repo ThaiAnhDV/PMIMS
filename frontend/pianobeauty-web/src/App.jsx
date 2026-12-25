@@ -5,6 +5,7 @@ import ErrorBoundary from './components/ErrorBoundary';
 import GlobalModal from './components/common/GlobalModal';
 import { hasSession, getCurrentUser } from './api/authService';
 
+const LandingPage = lazy(() => import('./pages/LandingPage'));
 const PersonnelManagement = lazy(() => import('./pages/admin/PersonnelManagement'));
 const Dashboard = lazy(() => import('./pages/admin/Dashboard'));
 const ForgotPassword = lazy(() => import('./pages/login/ForgotPassword'));
@@ -385,12 +386,7 @@ export default function App() {
         </Route>
         <Route
           path="/"
-          element={
-            <Navigate
-              to="/login"
-              replace
-            />
-          }
+          element={<LandingPage />}
         />
       </Routes>
       </Suspense>
