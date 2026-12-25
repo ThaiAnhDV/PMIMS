@@ -1,21 +1,18 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Check, ExternalLink, MapPin, Search, X } from 'lucide-react';
 import addressService from '../../api/addressService';
+import { addRasterBasemap } from './deliveryMapBasemap.js';
 import { apiErrorMessage } from '../../api/apiError';
 import {
   hasDeliveryCoordinates as validPoint,
   composeDeliveryAddress,
   getDeliveryMapUrl,
 } from '../../utils/deliveryAddress';
-import 'leaflet/dist/leaflet.css';
 import './DeliveryAddressPicker.css';
 
 const DEFAULT_CENTER = [10.7769, 106.7009];
 const ADDRESS_SEARCH_DELAY_MS = 220;
 const REVERSE_GEOCODING_TIMEOUT_MS = 10000;
-const OSM_TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
-const OSM_ATTRIBUTION =
-  '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors';
 const cancelled = (error) => error?.code === 'ERR_CANCELED' || error?.name === 'AbortError';
 
 function AddressMapDialog({ address, location, onConfirm, onClose }) {
@@ -108,13 +105,14 @@ function AddressMapDialog({ address, location, onConfirm, onClose }) {
 
   useEffect(() => {
     let active = true;
-    let removeVectorBasemap;
-    let rasterAdded = false;
-    let rasterTimer;
+    let removeBasemap;
     dialogRef.current.showModal();
     (async () => {
       try {
-        const module = await import('leaflet');
+        const [module] = await Promise.all([
+          import('leaflet'),
+          import('leaflet/dist/leaflet.css'),
+        ]);
         if (!active) {
           return;
         }
@@ -134,51 +132,11 @@ function AddressMapDialog({ address, location, onConfirm, onClose }) {
         }
         setReady(true);
 
-        const addRasterBasemap = () => {
-          if (!active || rasterAdded) {
-            return;
-          }
-          rasterAdded = true;
-          removeVectorBasemap?.();
-          removeVectorBasemap = undefined;
-          const layer = L.tileLayer(import.meta.env.VITE_MAP_TILE_URL || OSM_TILE_URL, {
-            maxZoom: 19,
-            attribution: import.meta.env.VITE_MAP_ATTRIBUTION || OSM_ATTRIBUTION,
-          });
-          let loaded = false;
-          layer.on('loading', () => {
-            loaded = false;
-            clearTimeout(rasterTimer);
-            rasterTimer = setTimeout(() => {
-              if (!loaded) {
-                setBasemapUnavailable(true);
-              }
-            }, 8000);
-          });
-          layer.on('tileload', () => {
-            loaded = true;
-            setBasemapUnavailable(false);
-          });
-          layer.on('load', () => {
-            clearTimeout(rasterTimer);
-            setBasemapUnavailable(!loaded);
-          });
-          layer.addTo(map);
-        };
-
-        if (import.meta.env.VITE_MAP_TILE_URL) {
-          addRasterBasemap();
-        } else {
-          try {
-            const { addVectorBasemap } = await import('./deliveryMapBasemap');
-            if (active) {
-              // Defer removal until MapLibre finishes dispatching its event.
-              removeVectorBasemap = addVectorBasemap(map, () => queueMicrotask(addRasterBasemap));
-            }
-          } catch {
-            addRasterBasemap();
-          }
-        }
+        removeBasemap = addRasterBasemap(L, map, {
+          tileUrl: import.meta.env.VITE_MAP_TILE_URL,
+          attribution: import.meta.env.VITE_MAP_ATTRIBUTION,
+          onUnavailable: setBasemapUnavailable,
+        });
       } catch {
         if (active) {
           setError('Không thể mở bản đồ. Hãy đóng cửa sổ và nhập địa chỉ trực tiếp.');
@@ -189,8 +147,7 @@ function AddressMapDialog({ address, location, onConfirm, onClose }) {
       active = false;
       generation.current++;
       requestRef.current?.abort();
-      clearTimeout(rasterTimer);
-      removeVectorBasemap?.();
+      removeBasemap?.();
       mapRef.current?.remove();
       mapRef.current = null;
       markerRef.current = null;
@@ -247,6 +204,7 @@ function AddressMapDialog({ address, location, onConfirm, onClose }) {
           }}
           disabled={!ready}
         />
+        {!ready && !error && <p role="status">Đang tải bản đồ…</p>}
         <div
           ref={canvasRef}
           className="delivery-map-canvas"

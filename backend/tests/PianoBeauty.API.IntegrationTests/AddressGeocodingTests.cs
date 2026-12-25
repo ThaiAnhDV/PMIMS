@@ -66,7 +66,9 @@ public class AddressGeocodingTests
         using var service = Service(http);
         (await new AddressesController(ControllerTestSender.ForAddresses(service)).Reverse(10.776, 106.703, default)).Should().BeOfType<OkObjectResult>();
         http.LastUri!.AbsolutePath.Should().Be("/reverse");
-        http.LastUri.Query.Should().Contain("lat=10.776000").And.Contain("lon=106.703000");
+        var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(http.LastUri.Query);
+        double.Parse(query["lat"]!, System.Globalization.CultureInfo.InvariantCulture).Should().Be(10.776);
+        double.Parse(query["lon"]!, System.Globalization.CultureInfo.InvariantCulture).Should().Be(106.703);
         using var unavailableHttp = new FakeHttp { Status = HttpStatusCode.TooManyRequests };
         using var unavailable = Service(unavailableHttp);
         var result = (await new AddressesController(ControllerTestSender.ForAddresses(unavailable)).Search("Địa chỉ", default)).Should().BeAssignableTo<ObjectResult>().Subject;

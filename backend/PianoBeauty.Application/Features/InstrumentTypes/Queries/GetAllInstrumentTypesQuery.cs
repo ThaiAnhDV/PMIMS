@@ -1,5 +1,4 @@
 using MediatR;
-using MediatR;
 using PianoBeauty.Application.Common.Interfaces;
 using PianoBeauty.Application.Common.Models;
 using PianoBeauty.Application.Features.InstrumentTypes.DTOs;

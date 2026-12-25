@@ -21,7 +21,7 @@ public partial class BusinessOperationsTests
         repair.Notes = "Tiếp tục kiểm định độc lập sau khi Sale xóa đàn khỏi đơn bàn giao BG-20261104-7687.";
         if (!needsParts)
             db.RepairParts.RemoveRange(db.RepairParts);
-        var outbound = new OutboundOrder { OutboundOrderId = 1, OrderCode = "OUT-1", Status = "Assigned", CreatedBy = 1 };
+        var outbound = new OutboundOrder { OutboundOrderId = 1, OrderCode = "BG-20261104-7687", Status = "Assigned", CreatedBy = 1 };
         db.Add(new OrderHandover
         {
             HandoverCode = "BG-20261104-7687",
@@ -58,7 +58,7 @@ public partial class BusinessOperationsTests
             CustomerName = "Customer",
             SaleStaffId = 1,
             Status = "WAITING_PICKING",
-            OutboundOrder = new OutboundOrder { OrderCode = "OUT-1", CreatedBy = 1 },
+            OutboundOrder = new OutboundOrder { OrderCode = "BG-1", CreatedBy = 1, Items = [new() { InstrumentId = repair.InstrumentId, FromLocationId = 1 }] },
             Items = [new() { InstrumentId = repair.InstrumentId, Quantity = 1 }]
         });
         await Save(db);

@@ -21,6 +21,7 @@ import {
 } from '../../services/pdfImportReview.js';
 import { parseOcrPrice } from '../../services/pdfOcrPrice.js';
 import { documentDate } from '../../services/pdfOcrHeader.js';
+import { brandService, instrumentModelService } from '../../api/masterDataService.js';
 
 const isLockedQuantity = (item, field, meta) => field === 'quantity' && isImportPiano(item, meta);
 
@@ -399,8 +400,6 @@ export default function ImportPianoReview({
           : recoveredPdf.create(file);
     try {
       const { recognizeImportDocument } = await import('../../services/pdfPageOcr.js');
-      const { brandService, instrumentModelService } =
-        await import('../../api/masterDataService.js');
       const catalog = await Promise.allSettled([
         brandService.getAll(),
         instrumentModelService.getAll(),

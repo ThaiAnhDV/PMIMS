@@ -881,9 +881,8 @@ internal sealed partial class DispatchOrderOperations(
 
     private bool CanViewTechnicalReports => !caller.Roles.Contains("SALE_STAFF");
 
-    private string? AfterSalesSectionForViewer(string? remarks, string section)
+    private string? AfterSalesSectionForViewer(string? value, string section)
     {
-        var value = ExtractSection(remarks, section);
         if (CanViewTechnicalReports || value == null)
         {
             return value;
@@ -942,6 +941,19 @@ internal sealed partial class DispatchOrderOperations(
         return history;
     }
 
+    private JsonArray? OnSiteRepairHistoryForViewer(DispatchOrder dispatch, IEnumerable<SparePartIssue>? issues)
+    {
+        var history = OnSiteRepairHistory(dispatch, issues);
+        if (CanViewTechnicalReports || history == null)
+        {
+            return history;
+        }
+
+        return new JsonArray(history.OfType<JsonObject>()
+            .Select(repair => JsonNode.Parse(AfterSalesSectionForViewer(repair.ToJsonString(), "ON_SITE_REPAIR") ?? "null"))
+            .ToArray());
+    }
+
     private object View(
         DispatchOrder d,
         OrderHandover? handover = null,
@@ -984,11 +996,11 @@ internal sealed partial class DispatchOrderOperations(
                 SaleStaffId = handover.SaleStaffId,
                 SaleStaffName = handover.SaleStaff != null ? (handover.SaleStaff.FullName ?? handover.SaleStaff.Username) : null
             },
-            OnSiteRepair = OnSiteSparePartIssues.WithParts(
-            DispatchOrderCompletionPolicy.ReadSection(d.OutboundOrder.WorkflowData, "ON_SITE_REPAIR"), onSiteIssues)?.ToJsonString(),
-            OnSiteRepairHistory = OnSiteRepairHistory(d, onSiteIssues),
+            OnSiteRepair = AfterSalesSectionForViewer(OnSiteSparePartIssues.WithParts(
+            DispatchOrderCompletionPolicy.ReadSection(d.OutboundOrder.WorkflowData, "ON_SITE_REPAIR"), onSiteIssues)?.ToJsonString(), "ON_SITE_REPAIR"),
+            OnSiteRepairHistory = OnSiteRepairHistoryForViewer(d, onSiteIssues),
             WarrantyRequests = warrantyTickets?.Select(WarrantyView).ToList() ?? [],
-            DirectReturn = ExtractSection(d.OutboundOrder.WorkflowData, "DIRECT_RETURN"),
+            DirectReturn = AfterSalesSectionForViewer(ExtractSection(d.OutboundOrder.WorkflowData, "DIRECT_RETURN"), "DIRECT_RETURN"),
             Accessories = handover?.Items
             .Where(i => i.AccessoryId.HasValue
                 && (i.Notes == null || !i.Notes.Contains("[REMOVED_FROM_HANDOVER]")))
@@ -1843,7 +1855,8 @@ internal sealed partial class DispatchOrderOperations(
                     .Select(l => l.LocationId)
                     .ToListAsync(ct);
                 var liquidationLoc = await db.WarehouseLocations
-                    .Where(l => l.IsActive && (l.Zone.Contains("Thanh Lý") || l.LocationName.Contains("Thanh Lý")))
+                    .Where(l => l.IsActive && ((l.Zone != null && l.Zone.Contains("Thanh Lý"))
+                        || (l.LocationName != null && l.LocationName.Contains("Thanh Lý"))))
                     .Select(l => l.LocationId)
                     .FirstOrDefaultAsync(ct);
                 foreach (var item in returning)

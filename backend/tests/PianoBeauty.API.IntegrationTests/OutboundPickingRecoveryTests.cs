@@ -54,7 +54,8 @@ public partial class BusinessOperationsTests
         (await recovery.RunAsync()).Should().Be(expected == "Picking" ? 1 : 0);
         outbound.Status.Should().Be(expected);
         if (expected == "Picking")
-            handover.Status.Should().Be("PICKING");
+            (await new PianoBeauty.Infrastructure.Persistence.Repositories.OrderHandoverRepository(db)
+                .GetByIdAsync(outbound.OutboundOrderId))!.Status.Should().Be("PICKING");
         outbound.Items.Single(item => item.InstrumentId == 2).Status.Should().BeNull();
         (await recovery.RunAsync()).Should().Be(0);
     }

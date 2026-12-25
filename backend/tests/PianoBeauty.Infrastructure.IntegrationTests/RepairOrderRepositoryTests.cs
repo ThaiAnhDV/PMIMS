@@ -51,7 +51,7 @@ public sealed class RepairOrderRepositoryTests
             .AsNoTracking()
             .SingleAsync(i => i.InstrumentId == order.InstrumentId);
 
-        // PurchasePrice was seeded at 10_000_000. One COMPLETED order with parts 500.
+        // PurchasePrice was seeded at 10_000_000. One COMPLETED order with parts 500,000.
         instrument.CurrentCostPrice.Should().Be(10_500_000m);
     }
 
@@ -78,9 +78,8 @@ public sealed class RepairOrderRepositoryTests
             .AsNoTracking()
             .SingleAsync(i => i.InstrumentId == pendingOrder.InstrumentId);
 
-        // Only COMPLETED repair parts are summed — pending parts (also 500)
-        // must NOT be added on top of purchasePrice.
-        instrument.CurrentCostPrice.Should().Be(10_000_000m);
+        // The completed order contributes 500,000; the pending order must not add another 500,000.
+        instrument.CurrentCostPrice.Should().Be(10_500_000m);
     }
 
     // ---------- helpers ----------
@@ -92,6 +91,39 @@ public sealed class RepairOrderRepositoryTests
         await context.Database.ExecuteSqlRawAsync("DELETE FROM RepairDetails");
         await context.Database.ExecuteSqlRawAsync("DELETE FROM RepairOrders");
         await context.Database.ExecuteSqlRawAsync("DELETE FROM Instruments");
+
+        if (!await context.InstrumentModels.AnyAsync(model => model.ModelId == 1))
+        {
+            context.InstrumentModels.Add(new InstrumentModel
+            {
+                ModelId = 1,
+                ModelName = "Repair test piano",
+                Brand = new Brand { BrandId = 1, BrandName = "Repair test brand", IsActive = true },
+                InstrumentType = new InstrumentType { InstrumentTypeId = 1, TypeName = "Repair test type", IsActive = true },
+                IsActive = true
+            });
+        }
+        if (!await context.Users.AnyAsync(user => user.UserId == 1))
+        {
+            context.Users.Add(new User
+            {
+                UserId = 1,
+                Username = "repair-test-technician",
+                FullName = "Repair test technician",
+                PasswordHash = "unused-test-password",
+                IsActive = true,
+                Role = new Role { RoleCode = "REPAIR_TECHNICIAN", RoleName = "Repair test technician" }
+            });
+        }
+        foreach (var entry in context.ChangeTracker.Entries().Where(entry => entry.State == EntityState.Added))
+        {
+            foreach (var property in entry.Properties.Where(property => property.Metadata.ClrType == typeof(DateTime)))
+            {
+                if (property.CurrentValue is DateTime value && value == default)
+                    property.CurrentValue = DateTime.UtcNow;
+            }
+        }
+        await context.SaveChangesAsync();
 
         var instrument = new Instrument
         {
@@ -152,8 +184,8 @@ public sealed class RepairOrderRepositoryTests
                 RepairDetailId = completedDetail.RepairDetailId,
                 PartName = "Hammer felt set",
                 Quantity = 1m,
-                UnitCost = 500m,
-                TotalCost = 500m,
+                UnitCost = 500_000m,
+                TotalCost = 500_000m,
                 CreatedAt = DateTime.UtcNow,
                 UpdatedAt = DateTime.UtcNow
             },
@@ -162,8 +194,8 @@ public sealed class RepairOrderRepositoryTests
                 RepairDetailId = pendingDetail.RepairDetailId,
                 PartName = "Pedal spring",
                 Quantity = 1m,
-                UnitCost = 500m,
-                TotalCost = 500m,
+                UnitCost = 500_000m,
+                TotalCost = 500_000m,
                 CreatedAt = DateTime.UtcNow,
                 UpdatedAt = DateTime.UtcNow
             });

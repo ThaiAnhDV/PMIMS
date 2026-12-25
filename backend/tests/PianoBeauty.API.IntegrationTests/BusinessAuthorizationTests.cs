@@ -140,13 +140,12 @@ public class BusinessAuthorizationTests : IClassFixture<ApiFactory>
     }
 
     [Fact]
-    public async Task SaleStaffCanReachCreateOutboundOrderValidation()
+    public async Task SaleStaffCannotCreateWarehouseOutboundOrder()
     {
         using var client = Client("SALE_STAFF");
         var response = await client.PostAsJsonAsync("/api/v1/outbound-orders", new
         {
         });
-        response.StatusCode.Should().NotBe(HttpStatusCode.Forbidden);
-        response.StatusCode.Should().NotBe(HttpStatusCode.Unauthorized);
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 }

@@ -1,3 +1,4 @@
+import { loadPdfRuntime } from './pdfRuntime.js';
 import { createPdfSession, processOcrQueue } from './pdfOcrBatchProcessor.js';
 import { hasGridHeadings, ocrWords, readOcrTable } from './pdfOcrTable.js';
 import { findOcrGrid } from './pdfOcrGrid.js';
@@ -164,12 +165,10 @@ async function recognizePages(file, number, options = {}) {
     session,
     concurrency = 1,
   } = options;
-  const [{ createWorker, OEM, PSM }, pdfjs, { default: pdfWorker }] = await Promise.all([
+  const [{ createWorker, OEM, PSM }, pdfjs] = await Promise.all([
     import('tesseract.js'),
-    import('pdfjs-dist'),
-    import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
+    loadPdfRuntime(),
   ]);
-  pdfjs.GlobalWorkerOptions.workerSrc = pdfWorker;
   const owned = session ?? createPdfSession(file);
   const started = performance.now();
   const metrics = { workers: 0, workerInitMs: 0, recognizeCalls: 0, renderMs: 0, pages: [] };

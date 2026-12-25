@@ -230,6 +230,10 @@ public sealed class CreateOutboundOrderCommandHandler
 
         var now = DateTime.UtcNow;
         var actor = await _users.GetByIdAsync(_currentUser.UserId!.Value, cancellationToken);
+        if (actor is null)
+        {
+            return Result<OutboundOrderSummaryDto>.Failure("Tài khoản tạo đơn không còn tồn tại. Vui lòng đăng nhập lại.", 401);
+        }
         var outboundCode = $"PXK-{code}";
         if (!generateCode && await _uow.OutboundOrders.CodeExistsAsync(outboundCode, cancellationToken: cancellationToken))
         {

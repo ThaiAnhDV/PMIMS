@@ -29,10 +29,7 @@ namespace PianoBeauty.API.IntegrationTests;
 /// supports. Using the real engine also lets the tests assert on rows that were
 /// actually committed (Instrument + InventoryTransaction).
 ///
-/// The container is started once per test class; when Docker is unavailable
-/// <see cref="IsDockerAvailable"/> is false and every test early-returns so the
-/// suite stays green on machines without Docker (same convention as
-/// <c>Infrastructure.IntegrationTests</c>).
+/// Container startup failures fail initialization so tests cannot pass without running assertions.
 /// </summary>
 public class MySqlApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {
@@ -86,15 +83,7 @@ public class MySqlApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         }
         catch (Exception ex)
         {
-            // Docker daemon unreachable (CI without Docker, dev laptop with
-            // Docker Desktop stopped, Windows without npipe access). Probing
-            // the daemon first with a hand-rolled HTTP ping is unreliable
-            // because Docker Desktop on Windows only exposes a named pipe, so
-            // starting the container is the only trustworthy probe.
-            IsDockerAvailable = false;
-            Console.Error.WriteLine(
-                $"[MySqlApiFactory] Container failed to start, receiving tests will skip. " +
-                $"Reason: {ex.GetType().Name}: {ex.Message}");
+            throw new InvalidOperationException("MySQL integration tests require Docker.", ex);
         }
 
         if (IsDockerAvailable)

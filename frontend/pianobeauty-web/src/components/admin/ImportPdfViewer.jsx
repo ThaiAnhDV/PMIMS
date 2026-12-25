@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import usePdfPassword from './usePdfPassword.jsx';
+import { loadPdfRuntime } from '../../services/pdfRuntime.js';
 
 export function useImportPdfDocument(file, session, enabled) {
   const password = usePdfPassword('import-comparison');
@@ -12,14 +13,10 @@ export function useImportPdfDocument(file, session, enabled) {
     let stopped = false;
     async function open() {
       try {
-        const [pdfjs, { default: worker }] = await Promise.all([
-          import('pdfjs-dist'),
-          import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
-        ]);
+        const pdfjs = await loadPdfRuntime();
         if (stopped) {
           return;
         }
-        pdfjs.GlobalWorkerOptions.workerSrc = worker;
         const localSession = () =>
           password.session.current?.file === file && !password.session.current.isClosed
             ? password.session.current

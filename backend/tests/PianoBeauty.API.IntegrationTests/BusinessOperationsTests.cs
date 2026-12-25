@@ -96,7 +96,7 @@ public partial class BusinessOperationsTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task PriceVersionsTrackChangesAndSeparateSurplus()
+    public async Task ReceivingNormalizesConditionAndPreservesInstrumentCostWithoutLegacyPriceVersions()
     {
         await using var db = Database();
         await Seed(db);
@@ -113,13 +113,16 @@ public partial class BusinessOperationsTests : IAsyncLifetime
         await InventoryValuation.AssignVersionAsync(db, changed, default);
         db.Instruments.Add(changed);
         await Save(db);
-        changed.PriceVersion!.Version.Should().Be(2);
+        changed.PriceVersion.Should().BeNull();
+        changed.InstrumentPriceVersionId.Should().BeNull();
+        changed.PurchasePrice.Should().Be(200);
         var surplus = new Instrument { InstrumentId = 4, ModelId = 1, InstrumentTypeId = 1, InventoryNumber = "D", Condition = "New", Status = "Available", PurchasePrice = 200, IsSurplus = true };
         await InventoryValuation.AssignVersionAsync(db, surplus, default);
         db.Instruments.Add(surplus);
         await Save(db);
         surplus.PurchasePrice.Should().Be(0);
-        surplus.PriceVersion!.IsSurplus.Should().BeTrue();
+        surplus.PriceVersion.Should().BeNull();
+        surplus.IsSurplus.Should().BeTrue();
         first.PurchasePrice.Should().Be(100);
     }
 
@@ -227,7 +230,7 @@ public partial class BusinessOperationsTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task LegacyPriceConfigurationAndRepairAssessmentUseTheMatchingConditionPrice()
+    public async Task GroupPriceConfigurationAndRepairAssessmentUseTheMatchingConditionPrice()
     {
         await using var db = Database();
         await Seed(db);
@@ -235,17 +238,17 @@ public partial class BusinessOperationsTests : IAsyncLifetime
         var second = new Instrument { InstrumentId = 2, ModelId = 1, InstrumentTypeId = 1, InventoryNumber = "MODEL-2", Condition = "Used", Status = "Repaired", PurchasePrice = 200 };
         await InventoryValuation.AssignVersionAsync(db, first, default);
         await InventoryValuation.AssignVersionAsync(db, second, default);
-        first.PriceVersion!.SellingPrice = 10;
-        second.PriceVersion!.SellingPrice = 20;
+
         db.AddRange(first, second);
         await Save(db);
         var owner = As(BusinessInventoryControllerFactory.Create(db, new Actor(1)), "BUSINESS_OWNER");
 
-        (await owner.SellingPrice(first.InstrumentPriceVersionId!.Value, new(500), default)).Should().BeOfType<OkObjectResult>();
+        var prices = As(new InstrumentSellingPricesController(ControllerTestSender.Create(db, new Actor(1))), "BUSINESS_OWNER");
+        (await prices.SetPrice(new(1, "New", 500, 1), default)).Should().BeOfType<OkObjectResult>();
         await InstrumentSellingPrices.ApplyAsync(db, [first, second]);
         first.SellingPrice.Should().Be(500);
         second.SellingPrice.Should().BeNull();
-        (await owner.SellingPrice(second.InstrumentPriceVersionId!.Value, new(450), default)).Should().BeOfType<OkObjectResult>();
+        (await prices.SetPrice(new(1, "Used", 450, 1), default)).Should().BeOfType<OkObjectResult>();
         db.InstrumentAssessments.Add(new InstrumentAssessment { InstrumentId = 2, EstimatedCost = 600, Reason = "Repair estimate", ReportedBy = 1 });
         await Save(db);
 
@@ -505,9 +508,10 @@ public partial class BusinessOperationsTests : IAsyncLifetime
             CurrentCostPrice = 10
         };
         await InventoryValuation.AssignVersionAsync(db, instrument, default);
-        instrument.PriceVersion!.SellingPrice = 20;
         db.Instruments.Add(instrument);
         await Save(db);
+        var prices = As(new InstrumentSellingPricesController(ControllerTestSender.Create(db, new Actor(1))), "BUSINESS_OWNER");
+        (await prices.SetPrice(new(1, "Used", 20, 1), default)).Should().BeOfType<OkObjectResult>();
         var tech = As(BusinessInventoryControllerFactory.Create(db, new Actor(1)), "REPAIR_TECHNICIAN");
         (await tech.Assessment(new(1, null, true, 50, "Không thể sửa"), default)).Should().BeOfType<OkResult>();
         instrument.Condition.Should().Be("Used");
@@ -563,72 +567,24 @@ public partial class BusinessOperationsTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task MixedPurchaseOrderReceivingRecordsPartLotsAndInstrumentPricesExactlyOnce()
+    public async Task RetiredPurchaseOrderWritesAreRejectedWithoutCreatingInventory()
     {
         await using var db = Database();
         await Seed(db);
-        var part = new SparePart { SparePartId = 1, PartCode = "PART", PartName = "Part", Unit = "Cái" };
-        var batch = new Batch
-        {
-            BatchId = 1,
-            BatchCode = "PO-MIXED",
-            Status = "Inspecting",
-            BatchItems = [
-            new BatchItem { BatchItemId = 1, ModelId = 1, InstrumentTypeId = 1, Condition = "New", Quantity = 1, ProposedPurchasePrice = 100 },
-            new BatchItem { BatchItemId = 2, ModelId = 1, InstrumentTypeId = 1, Condition = "New", IsSparePart = true, SparePartId = 1, Quantity = 2, ProposedPurchasePrice = 10 }]
-        };
-        var record = new ReceivingRecord { ReceivingRecordId = 1, ReceivingCode = "RCV-MIXED", Batch = batch, BatchId = 1, Status = "Inspecting", CreatedBy = 1, ReceivedDate = DateTime.UtcNow };
-        record.Instruments.Add(new ReceivingInstrument
-        {
-            ReceivingInstrumentId = 1,
-            ModelId = 1,
-            InstrumentTypeId = 1,
-            SerialNumber = "MIXED-SERIAL",
-            Condition = "New",
-            LocationId = 1,
-            InspectionResult = "Pending",
-            PurchasePrice = 999,
-            CurrentCostPrice = 999
-        });
-        record.QuantityEntries.Add(new ReceivingQuantityEntry
-        {
-            ReceivingQuantityEntryId = 1,
-            BatchItemId = 1,
-            ModelId = 1,
-            InstrumentTypeId = 1,
-            ContainerName = "Instrument",
-            InstrumentName = "Piano",
-            Quantity = 1,
-            LocationId = 1,
-            CreatedBy = 1
-        });
-        record.QuantityEntries.Add(new ReceivingQuantityEntry
-        {
-            ReceivingQuantityEntryId = 2,
-            BatchItemId = 2,
-            ModelId = 1,
-            InstrumentTypeId = 1,
-            ContainerName = "Parts",
-            InstrumentName = "Part",
-            Quantity = 2,
-            LocationId = 1,
-            CreatedBy = 1
-        });
-        db.AddRange(part, record);
-        await Save(db);
-        using var uow = new UnitOfWork(db);
-        var handler = new InspectReceivingRecordCommandHandler(uow, new Actor(1));
-        var command = new InspectReceivingRecordCommand(1, new InspectReceivingRecordDto { Result = "Passed", LineResults = [new ReceivingLineInspectionItemDto { ReceivingInstrumentId = 1, Result = "Passed" }] });
-        (await handler.Handle(command, default)).IsSuccess.Should().BeTrue();
-        part.StockQuantity.Should().Be(2);
-        var lot = await db.SparePartLots.SingleAsync();
-        lot.UnitCost.Should().Be(10);
-        lot.RemainingQuantity.Should().Be(2);
-        lot.ReceivingQuantityEntryId.Should().Be(2);
-        (await db.Instruments.SingleAsync()).PurchasePrice.Should().Be(100);
-        (await handler.Handle(command, default)).StatusCode.Should().Be(409);
-        part.StockQuantity.Should().Be(2);
-        (await db.SparePartLots.CountAsync()).Should().Be(1);
+        using var unitOfWork = new UnitOfWork(db);
+        var batch = new Batch { BatchCode = "REMOVED-PO", Status = "Inspecting" };
+
+        Func<Task> create = async () => { await unitOfWork.Batches.AddAsync(batch); };
+        Func<Task> update = () => unitOfWork.Batches.UpdateAsync(batch);
+
+        await create.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("Batch/PO workflow has been removed.");
+        await update.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("Batch/PO workflow has been removed.");
+        (await db.Instruments.CountAsync()).Should().Be(0);
+        (await db.SparePartLots.CountAsync()).Should().Be(0);
+        (await db.InventoryTransactions.CountAsync()).Should().Be(0);
+        (await db.ReceivingRecords.CountAsync()).Should().Be(0);
     }
 
     [Fact]

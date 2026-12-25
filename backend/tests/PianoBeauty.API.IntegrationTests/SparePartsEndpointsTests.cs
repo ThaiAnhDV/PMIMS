@@ -52,7 +52,6 @@ public sealed class SparePartsEndpointsTests : IAsyncLifetime
 
     public Task DisposeAsync() => Task.CompletedTask;
 
-    private bool Skip => !_factory.IsDockerAvailable;
 
     private HttpClient ManagerClient() =>
         _factory.CreateAuthenticatedClient(_factory.Seeded.ManagerUserId, ManagerRole);
@@ -147,8 +146,6 @@ public sealed class SparePartsEndpointsTests : IAsyncLifetime
     [Fact]
     public async Task SparePartsCrud_CreateReadUpdateDelete_FullLifecycle()
     {
-        if (Skip)
-            return;
 
         var client = ManagerClient();
         var code = UniqueCode();
@@ -205,8 +202,6 @@ public sealed class SparePartsEndpointsTests : IAsyncLifetime
     [Fact]
     public async Task Create_ReturnsConflict_WhenPartCodeAlreadyExists()
     {
-        if (Skip)
-            return;
 
         var client = ManagerClient();
         var code = UniqueCode();
@@ -224,8 +219,6 @@ public sealed class SparePartsEndpointsTests : IAsyncLifetime
     [Fact]
     public async Task GetAll_BelowThresholdFilter_OnlyReturnsPartsAtOrBelowThreshold()
     {
-        if (Skip)
-            return;
 
         var client = ManagerClient();
         var lowCode = UniqueCode();

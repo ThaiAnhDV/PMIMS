@@ -92,6 +92,9 @@ public sealed class MySqlContainerFixture : IAsyncLifetime
     public async Task MigrateAsync()
     {
         await using var context = CreateContext();
+        // Cold MySQL containers may need more than the default 30 seconds for DDL
+        // when the Docker host is also building the application images.
+        context.Database.SetCommandTimeout(TimeSpan.FromMinutes(3));
         await context.Database.MigrateAsync();
     }
 }

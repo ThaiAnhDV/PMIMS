@@ -52,6 +52,8 @@ services:
         VITE_API_BASE_URL: http://localhost:5080
         VITE_SOCKET_IO_URL: http://localhost:5001
         VITE_SOCKET_IO_PATH: /socket.io
+        VITE_MAP_TILE_URL: ${VITE_MAP_TILE_URL:-}
+        VITE_MAP_ATTRIBUTION: ${VITE_MAP_ATTRIBUTION:-}
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:

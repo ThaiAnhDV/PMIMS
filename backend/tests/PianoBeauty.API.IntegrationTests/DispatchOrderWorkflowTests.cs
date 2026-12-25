@@ -17,7 +17,7 @@ public partial class BusinessOperationsTests
         params string[] conditions)
     {
         await Seed(db);
-        var order = new OutboundOrder { OrderCode = "DISPATCH-FLOW", Status = status == "PendingDispatch" ? "PendingDispatch" : "Dispatched", CreatedBy = 1 };
+        var order = new OutboundOrder { WorkflowData = "[DELIVERY_INFO:{\"recipientName\":\"Customer\"}:DELIVERY_INFO]", OrderCode = "DISPATCH-FLOW", Status = status == "PendingDispatch" ? "PendingDispatch" : "Dispatched", CreatedBy = 1 };
         foreach (var condition in conditions.Length == 0 ? new[] { "New" } : conditions)
         {
             var number = order.Items.Count + 1;
@@ -92,6 +92,7 @@ public partial class BusinessOperationsTests
         order.Items.Single(i => i.Status == "missing").Instrument.Status.Should().Be("Lost");
         (await handler.Handle(new(order.OutboundOrderId, input), default)).StatusCode.Should().Be(409);
         input.Status = "Cancelled";
+        input.Notes = "Cannot cancel an already approved order";
         (await handler.Handle(new(order.OutboundOrderId, input), default)).StatusCode.Should().Be(409);
         (await db.DispatchOrders.CountAsync()).Should().Be(1);
     }
@@ -99,27 +100,27 @@ public partial class BusinessOperationsTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task OutboundCompletesOnlyAfterBothDeliveryAndFullPayment(bool paidBeforeDelivery)
+    public async Task DeliveryRequiresCustomerReceiptAndPreservesPaymentStatus(bool paidBeforeDelivery)
     {
         await using var db = Database();
         var id = await SeedDispatch(db, "PendingDispatch", "New", "Unrepairable");
-        if (paidBeforeDelivery)
-            (await UpdateDispatch(db, id, payment: "Paid")).Should().BeOfType<OkObjectResult>();
-        (await db.OutboundOrders.AsNoTracking().SingleAsync()).Status.Should().Be("PendingDispatch");
+        var dispatch = await db.DispatchOrders.Include(d => d.OutboundOrder).SingleAsync();
+        dispatch.PaymentStatus = paidBeforeDelivery ? "Paid" : "Unpaid";
+        await Save(db);
         (await UpdateDispatch(db, id, status: "Delivering")).Should().BeOfType<OkObjectResult>();
         (await db.OutboundOrders.AsNoTracking().SingleAsync()).Status.Should().Be("Dispatched");
-        (await db.Instruments.AsNoTracking().ToListAsync()).Should().OnlyContain(i => i.Status == "Dispatching");
+        (await UpdateDispatch(db, id, status: "Delivered")).Should().BeOfType<ConflictObjectResult>();
+        dispatch = await db.DispatchOrders.AsNoTracking().SingleAsync();
+        var controller = As(DispatchControllerFactory.Create(db, new Actor(1)), "BUSINESS_OWNER");
+        (await controller.Update(id, new(dispatch.Revision, DeliveryInfo: $"{{\"recipientName\":\"Customer\",\"customerReceivedAt\":\"{DateTime.UtcNow.AddMinutes(-1):O}\"}}"), default))
+            .Should().BeOfType<OkObjectResult>();
         (await UpdateDispatch(db, id, status: "Delivered")).Should().BeOfType<OkObjectResult>();
-        (await db.OutboundOrders.AsNoTracking().SingleAsync()).Status.Should().Be(paidBeforeDelivery ? "Completed" : "Dispatched");
-        (await db.Instruments.AsNoTracking().SingleAsync(i => i.Condition == "New")).Status.Should().Be("Sold");
-        (await db.Instruments
-            .AsNoTracking()
-            .SingleAsync(i => i.Condition == "Unrepairable")).Status.Should().Be("Scrapped");
-        if (!paidBeforeDelivery)
-            (await UpdateDispatch(db, id, payment: "Paid")).Should().BeOfType<OkObjectResult>();
-        var completed = await db.OutboundOrders.AsNoTracking().SingleAsync();
-        completed.Status.Should().Be("Completed");
+        var completed = await db.DispatchOrders.AsNoTracking().Include(d => d.OutboundOrder).SingleAsync();
+        completed.OutboundOrder.Status.Should().Be("Completed");
+        completed.PaymentStatus.Should().Be(paidBeforeDelivery ? "Paid" : "Unpaid");
         completed.DeliveredAt.Should().NotBeNull();
+        (await db.Instruments.AsNoTracking().SingleAsync(i => i.Condition == "New")).Status.Should().Be("Sold");
+        (await db.Instruments.AsNoTracking().SingleAsync(i => i.Condition == "Unrepairable")).Status.Should().Be("Scrapped");
     }
 
     [Theory]
@@ -149,45 +150,27 @@ public partial class BusinessOperationsTests
     }
 
     [Fact]
-    public async Task ReturnedDeliveryCreatesOneReceiptForOriginalEligibleSerialsAndKeepsLiquidationOutOfStock()
+    public async Task ReturnRequestDoesNotRestockSerialsBeforeWarehouseArrival()
     {
         await using var db = Database();
         var id = await SeedDispatch(db, "Delivering", "New", "Used", "Unrepairable");
-        (await UpdateDispatch(db, id, payment: "Deposit", deposit: 150)).Should().BeOfType<OkObjectResult>();
-        (await UpdateDispatch(db, id, status: "Returned", payment: "Refunded")).Should().BeOfType<OkObjectResult>();
-        var dispatch = await db.DispatchOrders.AsNoTracking().SingleAsync();
-        dispatch.Status.Should().Be("Returned");
-        dispatch.PaymentStatus.Should().Be("Refunded");
-        dispatch.DepositAmount.Should().Be(150);
-        (await db.OutboundOrders.AsNoTracking().SingleAsync()).Status.Should().Be("Failed");
-        var receipt = await db.ReceivingRecords
-            .AsNoTracking()
-            .Include(r => r.Instruments)
-            .SingleAsync();
-        receipt.ReceivingRecordId.Should().Be(dispatch.ReturnReceivingRecordId);
-        receipt.Status.Should().Be("Completed");
-        receipt.Instruments
-            .Select(i => i.SerialNumber)
-            .Should()
-            .BeEquivalentTo("SER-1", "SER-2");
-        receipt.Instruments.Should().OnlyContain(i => i.MaterialisedInstrumentId.HasValue && i.Condition == "Used");
-        (await db.Instruments.CountAsync()).Should().Be(3);
-        (await db.Instruments
-            .AsNoTracking()
-            .Where(i => i.SerialNumber != "SER-3")
-            .ToListAsync())
-            .Should().OnlyContain(i => i.Condition == "Used" && i.Status == "Out-for-repair" && i.LocationId == 1);
-        var liquidation = await db.Instruments.AsNoTracking().SingleAsync(i => i.SerialNumber == "SER-3");
-        liquidation.Condition.Should().Be("Unrepairable");
-        liquidation.Status.Should().Be("Scrapped");
-        liquidation.LocationId.Should().BeNull();
-        (await db.CustomerReturns.CountAsync()).Should().Be(2);
-        (await db.InventoryTransactions.CountAsync()).Should().Be(2);
-        var controller = As(DispatchControllerFactory.Create(db, new Actor(1)), "BUSINESS_OWNER");
-        (await controller.Update(id, new(1, "Returned", "Refunded"), default)).Should().BeOfType<ConflictObjectResult>();
-        (await controller.Update(id, new(dispatch.Revision, "Returned", "Refunded"), default)).Should().BeOfType<OkObjectResult>();
-        (await db.ReceivingRecords.CountAsync()).Should().Be(1);
-        (await db.CustomerReturns.CountAsync()).Should().Be(2);
+        var dispatch = await db.DispatchOrders.Include(d => d.OutboundOrder).SingleAsync();
+        dispatch.OutboundOrder.WorkflowData = $"[DELIVERY_INFO:{{\"customerReceivedAt\":\"{DateTime.UtcNow.AddHours(-1):O}\"}}:DELIVERY_INFO]";
+        await Save(db);
+        var controller = As(DispatchControllerFactory.Create(db, new Actor(1)), "SALE_STAFF");
+        (await controller.Update(id, new(0, Status: "Returning", DirectReturn: "{\"status\":\"ReturnRequested\",\"reason\":\"Customer requested return\"}"), default))
+            .Should().BeOfType<OkObjectResult>();
+        var saved = await db.DispatchOrders.AsNoTracking().Include(d => d.OutboundOrder).SingleAsync();
+        saved.Status.Should().Be("Returning");
+        var requested = DispatchOrderCompletionPolicy.ReadSection(saved.OutboundOrder.WorkflowData, "DIRECT_RETURN")!;
+        requested["instrumentIds"]!.AsArray().Should().HaveCount(2);
+        saved.PaymentStatus.Should().Be("Unpaid");
+        saved.ReturnReceivingRecordId.Should().BeNull();
+        (await db.ReceivingRecords.CountAsync()).Should().Be(0);
+        (await db.CustomerReturns.CountAsync()).Should().Be(0);
+        (await db.InventoryTransactions.CountAsync()).Should().Be(0);
+        (await db.Instruments.AsNoTracking().ToListAsync()).Should().HaveCount(3).And.OnlyContain(i => i.Status == "Dispatching");
+        (await controller.Update(id, new(0, Status: "Returning"), default)).Should().BeOfType<ConflictObjectResult>();
     }
 
     [Fact]
@@ -204,12 +187,19 @@ public partial class BusinessOperationsTests
     public async Task ReturnWithInvalidLocationDoesNotChangeInventoryOrCreateReceipt()
     {
         await using var db = Database();
-        var id = await SeedDispatch(db, "Delivering");
-        (await UpdateDispatch(db, id, status: "Returned", location: 999)).Should().BeOfType<BadRequestObjectResult>();
+        var id = await SeedAfterSales(db);
+        var sale = As(DispatchControllerFactory.Create(db, new Actor(3)), "SALE_STAFF");
+        (await sale.ConfirmReturnArrival(id, new(0), default)).Should().BeOfType<OkObjectResult>();
+        var controller = As(DispatchControllerFactory.Create(db, new Actor(1)), "BUSINESS_OWNER");
+        var plan = (await db.OutboundOrderItems.OrderBy(i => i.InstrumentId).ToListAsync())
+            .Select((item, index) => new DispatchReturnInspectionDto(item.InstrumentId, "Store", 999 + index)).ToList();
+        (await controller.AssignReturnedRepair(id, new(1, 1, 999, plan, WarehouseStaffId: 2), default))
+            .Should().BeOfType<BadRequestObjectResult>();
         (await db.ReceivingRecords.CountAsync()).Should().Be(0);
         (await db.CustomerReturns.CountAsync()).Should().Be(0);
-        (await db.Instruments.AsNoTracking().SingleAsync()).Status.Should().Be("Dispatching");
-        (await db.OutboundOrders.AsNoTracking().SingleAsync()).Status.Should().Be("Dispatched");
+        (await db.RepairOrders.CountAsync()).Should().Be(0);
+        (await db.Instruments.AsNoTracking().ToListAsync()).Should().OnlyContain(i => i.Status == "Dispatching");
+        (await db.DispatchOrders.AsNoTracking().SingleAsync()).Status.Should().Be("Returning");
     }
 
     [Fact]
@@ -226,11 +216,19 @@ public partial class BusinessOperationsTests
     {
         await using var db = Database();
         var id = await SeedDispatch(db, "Delivering");
-        (await UpdateDispatch(db, id, payment: "Refunded")).Should().BeOfType<BadRequestObjectResult>();
-        (await UpdateDispatch(db, id, status: "Returned", payment: "Refunded")).Should().BeOfType<BadRequestObjectResult>();
-        (await db.ReceivingRecords.CountAsync()).Should().Be(0);
-        (await UpdateDispatch(db, id, status: "Returned")).Should().BeOfType<OkObjectResult>();
-        (await UpdateDispatch(db, id, payment: "Refunded")).Should().BeOfType<BadRequestObjectResult>();
+        var dispatch = await db.DispatchOrders.Include(d => d.OutboundOrder).ThenInclude(o => o.Items).SingleAsync();
+        dispatch.PaymentStatus = "Paid";
+        dispatch.OutboundOrder.Items.Single().Notes = "[CUSTOMER_RETURN_RECEIVED]";
+        AddRefundReceipt(db, dispatch);
+        await Save(db);
+        (await ConfirmRefund(db, id, "BUSINESS_OWNER")).Should().BeOfType<ConflictObjectResult>();
+        dispatch = await db.DispatchOrders.SingleAsync();
+        dispatch.Status = "Returned";
+        dispatch.PaymentStatus = "Unpaid";
+        await Save(db);
+        (await ConfirmRefund(db, id, "BUSINESS_OWNER")).Should().BeOfType<ConflictObjectResult>();
+        (await db.DispatchOrders.AsNoTracking().SingleAsync()).PaymentStatus.Should().Be("Unpaid");
+        (await db.ReceivingRecords.CountAsync()).Should().Be(1);
     }
 
     [Fact]

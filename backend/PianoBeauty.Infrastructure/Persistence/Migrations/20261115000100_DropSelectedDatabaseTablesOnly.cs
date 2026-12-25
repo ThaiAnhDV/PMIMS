@@ -12,21 +12,14 @@ public sealed class DropSelectedDatabaseTablesOnly : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder)
     {
-        // Source entities and application features intentionally remain. Only the
-        // physical database tables requested by the owner are removed.
+        // Accounting and inventory tables remain because active features still use them.
+        // The restore migration repairs installations that previously dropped them.
         migrationBuilder.Sql("SET FOREIGN_KEY_CHECKS = 0;");
 
         DropForeignKeyIfPresent(migrationBuilder, "ReceivingRecords", "FK_ReceivingRecords_Batches_BatchId");
         DropForeignKeyIfPresent(migrationBuilder, "ReceivingQuantityEntries", "FK_ReceivingQuantityEntries_BatchItems_BatchItemId");
         DropForeignKeyIfPresent(migrationBuilder, "SparePartNotes", "FK_SparePartNotes_PurchaseProposals_ConvertedToProposalId");
 
-        migrationBuilder.Sql("DROP TABLE IF EXISTS `StockAdjustments`;");
-        migrationBuilder.Sql("DROP TABLE IF EXISTS `StocktakeLines`;");
-        migrationBuilder.Sql("DROP TABLE IF EXISTS `StocktakeSessions`;");
-        migrationBuilder.Sql("DROP TABLE IF EXISTS `PayrollEntries`;");
-        migrationBuilder.Sql("DROP TABLE IF EXISTS `SalarySettings`;");
-        migrationBuilder.Sql("DROP TABLE IF EXISTS `CashEntries`;");
-        migrationBuilder.Sql("DROP TABLE IF EXISTS `MoneySources`;");
         migrationBuilder.Sql("DROP TABLE IF EXISTS `InstrumentSellingPriceGroups`;");
         migrationBuilder.Sql("DROP TABLE IF EXISTS `DiscrepancyReports`;");
         migrationBuilder.Sql("DROP TABLE IF EXISTS `BatchItems`;");

@@ -162,6 +162,7 @@ public sealed class DispatchOrdersController(ISender sender) : ControllerBase
                 403 => Forbid(),
                 404 => NotFound(),
                 409 => Conflict(result.Error),
+                422 => UnprocessableEntity(result.Error),
                 _ => StatusCode(result.StatusCode, result.Error)
             };
         }

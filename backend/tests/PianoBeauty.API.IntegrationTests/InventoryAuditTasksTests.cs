@@ -839,7 +839,7 @@ public sealed class InventoryAuditTasksTests : IDisposable
             .Select(t => t.ToLocationId)
             .Should()
             .Equal(found ? 23 : null, 21, 22);
-        movements.Should().OnlyContain(t => t.PerformedBy == 1 && t.ReferenceType == "InventoryAudit" && t.Notes!.Contains(id));
+        movements.Should().OnlyContain(t => t.PerformedBy == 7 && t.ReferenceType == "InventoryAudit" && t.Notes!.Contains(id));
         movements[0].TransactionType.Should().Be(found ? "AuditLocationCorrection" : "AuditLocationUnconfirmed");
         var stored = Data(await Controller(1, "BUSINESS_OWNER").GetAll());
         var approved = stored["tasks"]!.AsArray().Single()!.AsObject();
@@ -930,7 +930,7 @@ public sealed class InventoryAuditTasksTests : IDisposable
         foreach (var instrumentId in new[] { 20, 30 })
         {
             var history = await new InventoryAuditItemHistory(db).Read(new JsonObject { ["type"] = "INSTRUMENT", ["instrumentId"] = instrumentId }, default);
-            history.Events.Should().ContainSingle(e => e.Action == "AuditLocationCorrection" && e.Actor == "Owner"
+            history.Events.Should().ContainSingle(e => e.Action == "AuditLocationCorrection" && e.Actor == "Staff"
                 && e.FromLocationId == (instrumentId == 20 ? 21 : 22) && e.ToLocationId == (instrumentId == 20 ? 22 : 21));
         }
         (await db.InventoryTransactions.CountAsync()).Should().Be(2);
@@ -1078,7 +1078,7 @@ public sealed class InventoryAuditTasksTests : IDisposable
         {
             var history = await new InventoryAuditItemHistory(db).Read(
                 new JsonObject { ["type"] = "INSTRUMENT", ["instrumentId"] = instrumentId }, default);
-            history.Events.Should().ContainSingle(e => e.Action == movementType && e.Actor == "Owner");
+            history.Events.Should().ContainSingle(e => e.Action == movementType && e.Actor == "Staff");
         }
     }
 

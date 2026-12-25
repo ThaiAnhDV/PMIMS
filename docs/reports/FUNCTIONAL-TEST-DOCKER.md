@@ -1,5 +1,7 @@
 # Kết quả kiểm thử PMIMS
 
+> Cập nhật sau báo cáo này: [kết quả sửa lỗi backend và xác minh lại Docker](BACKEND-FIX-VERIFICATION.md). Các số lỗi bên dưới là số liệu trước khi sửa.
+
 Thời điểm ghi báo cáo 2026-12-25T02:41:46+07:00.
 
 Nhánh chore/frontend-unused, nền mã 5e02c0c. Docker dùng MySQL 8.0 và .NET 8. Frontend được kiểm tra với Node 22.24.0. Bảng dưới lấy kết quả mới nhất của từng test sau các lượt chạy lại khâu chuẩn bị dữ liệu.

@@ -139,16 +139,8 @@ public partial class BusinessOperationsTests
             .ThenInclude(o => o.Items)
             .SingleAsync();
         var accessory = new Accessory { AccessoryCode = "ACC", AccessoryName = "Cover", StockQuantity = 2, Unit = "Cái" };
-        var handover = new OrderHandover
-        {
-            HandoverCode = "BG-AFTER",
-            CustomerName = "Customer",
-            SaleStaffId = 3,
-            OutboundOrderId = dispatch.OutboundOrderId,
-            Status = "RETURNED",
-            Items = [new() { Accessory = accessory, Quantity = 2, Notes = "[OUTBOUND_PICKING:status=pass;available=2]" }]
-        };
-        db.OrderHandovers.Add(handover);
+        db.Accessories.Add(accessory);
+        dispatch.OutboundOrder.CreatedBy = 3;
         await Save(db);
         var data = new JsonObject
         {
@@ -157,7 +149,7 @@ public partial class BusinessOperationsTests
             ["instrumentIds"] = new JsonArray(dispatch.OutboundOrder.Items
                 .Select(i => (JsonNode?)JsonValue.Create(i.InstrumentId))
                 .ToArray()),
-            ["accessoryItems"] = new JsonArray(new JsonObject { ["orderHandoverItemId"] = handover.Items.Single().OrderHandoverItemId, ["quantity"] = 2 })
+            ["accessoryItems"] = new JsonArray(new JsonObject { ["orderHandoverItemId"] = accessory.AccessoryId, ["quantity"] = 2 })
         };
         dispatch.OutboundOrder.WorkflowData = $"[DIRECT_RETURN:{data.ToJsonString()}:DIRECT_RETURN]";
         await Save(db);
@@ -242,7 +234,7 @@ public partial class BusinessOperationsTests
         var items = tasks
             .Select(t => new DispatchReturnInspectionDto(t.InstrumentId, "Store", t.InstrumentId + 4))
             .ToList();
-        var accessoryId = await db.OrderHandoverItems.Select(i => i.OrderHandoverItemId).SingleAsync();
+        var accessoryId = await db.Accessories.Select(i => i.AccessoryId).SingleAsync();
         var storage = new StoreDispatchReturnDto(2, items, [new(accessoryId, 2)]);
         (await As(DispatchControllerFactory.Create(db, new Actor(3)), "WAREHOUSE_STAFF")
             .StoreReturnedRepair(id, storage, default)).Should().BeOfType<ForbidResult>();
@@ -322,7 +314,7 @@ public partial class BusinessOperationsTests
         }
         (await db.Instruments.ToListAsync()).Should().OnlyContain(i => i.LocationId == 7 && i.Status == "PendingStorage");
 
-        var accessoryId = await db.OrderHandoverItems.Select(i => i.OrderHandoverItemId).SingleAsync();
+        var accessoryId = await db.Accessories.Select(i => i.AccessoryId).SingleAsync();
         var items = tasks
             .Select(t => new DispatchReturnInspectionDto(t.InstrumentId, "Store", 7))
             .ToList();
@@ -410,11 +402,20 @@ public partial class BusinessOperationsTests
             ["instrumentReports"] = new JsonArray(new JsonObject { ["reportNotes"] = "PRIVATE-SERIAL-NOTE" })
         };
         dispatch.OutboundOrder.WorkflowData = $"[DIRECT_RETURN:{data.ToJsonString()}:DIRECT_RETURN]\n[ON_SITE_REPAIR:{onsite.ToJsonString()}:ON_SITE_REPAIR]";
+        var historical = new JsonObject
+        {
+            ["requests"] = new JsonArray(new JsonObject
+            {
+                ["status"] = "Approved", ["issueDescription"] = "Previous customer issue",
+                ["reportNotes"] = "PRIVATE-HISTORY-NOTE"
+            })
+        };
+        dispatch.OutboundOrder.WorkflowData += $"[ON_SITE_REPAIR_HISTORY:{historical.ToJsonString()}:ON_SITE_REPAIR_HISTORY]";
         await Save(db);
         var sale = As(DispatchControllerFactory.Create(db, new Actor(3)), "SALE_STAFF");
         var saleResponse = (OkObjectResult)await sale.GetAll(default);
         var saleJson = System.Text.Json.JsonSerializer.Serialize(saleResponse.Value);
-        saleJson.Should().Contain("Customer issue").And.Contain("Repaired").And.NotContain("PRIVATE-");
+        saleJson.Should().Contain("Customer issue").And.Contain("Previous customer issue").And.Contain("Repaired").And.NotContain("PRIVATE-");
         var owner = As(DispatchControllerFactory.Create(db, new Actor(1)), "BUSINESS_OWNER");
         var ownerResponse = (OkObjectResult)await owner.GetAll(default);
         System.Text.Json.JsonSerializer.Serialize(ownerResponse.Value).Should().Contain("PRIVATE-RETURN-NOTE").And.Contain("PRIVATE-ONSITE-NOTE");

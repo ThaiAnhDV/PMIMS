@@ -1,5 +1,5 @@
 import Pagination, { PaginationSummary } from '../../components/common/Pagination';
-import { useState, useEffect, useMemo, useRef, useCallback, Fragment } from 'react';
+import { lazy, useState, useEffect, useMemo, useRef, useCallback, Fragment } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate, useLocation } from 'react-router-dom';
 import Sidebar from '../../components/sidebar/Sidebar';
@@ -27,9 +27,9 @@ import {
 import { Header } from '../../components/header/Header';
 import MobileDatePicker from '../../components/common/MobileDatePicker';
 import MobileSelect from '../../components/common/MobileSelect';
-import SalesContractManagement from '../../components/admin/SalesContractManagement';
+const SalesContractManagement = lazy(() => import('../../components/admin/SalesContractManagement'));
 import { salesContractService } from '../../services/salesContractService';
-import InvoiceManagement from '../../components/admin/InvoiceManagement';
+const InvoiceManagement = lazy(() => import('../../components/admin/InvoiceManagement'));
 import SparePartPurchaseReceiving from '../../components/admin/SparePartPurchaseReceiving';
 import HierarchicalLocationPicker from '../../components/admin/HierarchicalLocationPicker';
 import ReceivingReceiptExportButton from '../../components/admin/ReceivingReceiptExportButton';

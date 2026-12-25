@@ -13,6 +13,19 @@ public sealed class StockAdjustmentRepository : IStockAdjustmentRepository
         _context = context;
     }
 
+    public async Task LockInstrumentAsync(long instrumentId, CancellationToken cancellationToken = default)
+    {
+        if (!_context.Database.IsRelational()) return;
+        if (_context.Database.CurrentTransaction == null)
+            throw new InvalidOperationException("Instrument locking requires an active transaction.");
+        await _context.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT InstrumentId FROM Instruments WHERE InstrumentId = {instrumentId} FOR UPDATE", cancellationToken);
+        foreach (var entry in _context.ChangeTracker.Entries<Instrument>().Where(e => e.Entity.InstrumentId == instrumentId).ToList())
+            await entry.ReloadAsync(cancellationToken);
+        foreach (var entry in _context.ChangeTracker.Entries<StockAdjustment>().Where(e => e.Entity.InstrumentId == instrumentId).ToList())
+            await entry.ReloadAsync(cancellationToken);
+    }
+
     public async Task<IReadOnlyList<StockAdjustment>> GetAllAsync(
         long? instrumentId = null,
         string? adjustmentType = null,

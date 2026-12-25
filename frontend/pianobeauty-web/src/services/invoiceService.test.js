@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
@@ -22,7 +22,7 @@ import {
 // Isolate browser-only PDF worker/HTTP imports while exercising the real service.
 const hooks = registerHooks({
   resolve(specifier, context, nextResolve) {
-    if (/\/(invoiceService|salesContractService)\.js$/.test(context.parentURL || '')) {
+    if (/\/(invoiceService|salesContractService|pdfRuntime)\.js$/.test(context.parentURL || '')) {
       let source;
       if (specifier === '../api/axiosClient.js')
         source = `export default {
@@ -54,7 +54,7 @@ const hooks = registerHooks({
 });
 const { invoiceService, getInvoiceReceivedQuantities } = await import('./invoiceService.js');
 const { salesContractService } = await import('./salesContractService.js');
-hooks.deregister();
+after(() => hooks.deregister());
 
 const invoicePages = JSON.parse(
   readFileSync(new URL('./__fixtures__/invoiceEP261003.json', import.meta.url), 'utf8'),
